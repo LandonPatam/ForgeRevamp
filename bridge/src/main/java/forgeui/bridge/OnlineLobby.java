@@ -62,6 +62,8 @@ final class OnlineLobby implements AutoCloseable {
     private UpnpService upnp;
     private int port, nextId;
     private volatile String lanAddress = "", publicAddress = "", upnpState = "off";
+    /** The public address lookup is still running, so the LAN address must not be offered to friends yet. */
+    private volatile boolean findingPublic;
 
     OnlineLobby(DeckLibrary library) { this.library = library; }
 
@@ -96,7 +98,11 @@ final class OnlineLobby implements AutoCloseable {
         // Checks turn this off: finding addresses contacts an outside service and the router.
         boolean discover = !request.has("discover") || request.get("discover").getAsBoolean();
         upnpState = discover ? "working" : "off";
+        findingPublic = discover;
         if (discover) {
+            var lookup = new Thread(this::findPublicAddress, "online-public-address");
+            lookup.setDaemon(true);
+            lookup.start();
             var discovery = new Thread(this::discoverAddresses, "online-address");
             discovery.setDaemon(true);
             discovery.start();
@@ -158,6 +164,7 @@ final class OnlineLobby implements AutoCloseable {
         result.addProperty("defaultPort", port == Integer.parseInt(ForgeNetPreferences.FNetPref.NET_PORT.getDefault()));
         result.addProperty("lan", lanAddress);
         result.addProperty("public", publicAddress);
+        result.addProperty("findingPublic", findingPublic);
         result.addProperty("upnp", upnpState);
         result.addProperty("hostReady", hostReady);
         result.addProperty("allReady", allReady());
@@ -542,11 +549,16 @@ final class OnlineLobby implements AutoCloseable {
             lanAddress = lan;
         } catch (Exception e) { System.err.println("[online] No local address: " + e.getMessage()); }
         openRouterPort(lan);
+    }
+
+    /** Runs beside the router search, which waits several seconds for replies. */
+    private void findPublicAddress() {
         try {
             var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
             var request = HttpRequest.newBuilder(URI.create("https://checkip.amazonaws.com")).timeout(Duration.ofSeconds(5)).build();
             publicAddress = client.send(request, HttpResponse.BodyHandlers.ofString()).body().strip();
         } catch (Exception e) { System.err.println("[online] No public address: " + e.getMessage()); }
+        finally { findingPublic = false; }
     }
 
     /** Asks the router to forward the port. Optional: it fails on many routers, and a manual forward or LAN play still works. */

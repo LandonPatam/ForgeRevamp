@@ -14,6 +14,12 @@ func run(ui: Control, directory: String = "") -> void:
 	var party: Array = net.party({"name": "Landon"}, [{"name": "AI 1"}])
 	assert(party.map(func(seat): return seat.kind) == ["host", "bot", "player", "player"], "Host sees itself, its bots and joined players")
 	assert(party[0].you and party[0].ready and party[1].ready and not party[2].ready, "Bots never need confirmation")
+	net.host_status = {"lan": "192.168.1.20", "public": "", "findingPublic": true}
+	assert(net.share_address().is_empty(), "The LAN address is never offered while the public one is being looked up")
+	net.host_status = {"lan": "192.168.1.20", "public": "203.0.113.7", "findingPublic": false}
+	assert(net.share_address() == "203.0.113.7" and not net.shares_lan_only(), "Friends get the public address")
+	net.host_status = {"lan": "192.168.1.20", "public": "", "findingPublic": false}
+	assert(net.share_address() == "192.168.1.20" and net.shares_lan_only(), "A failed lookup falls back to the LAN address, marked as such")
 	net.role = "joined"
 	net.you = 2
 	net.open_seats = 1

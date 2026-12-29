@@ -71,23 +71,32 @@ func players() -> Array: return host_status.get("players", [])
 ## Bots never confirm; only humans count toward readiness. The host passes its own profile and bots.
 func party(human: Dictionary = {}, bots: Array = []) -> Array:
 	var seats: Array = []
+	var seat := func(source: Dictionary, entry: Dictionary):
+		for key in ["avatar", "portrait"]:
+			if source.has(key): entry[key] = source[key]
+		seats.append(entry)
 	if is_hosting():
-		seats.append({"name": str(human.get("name", "HOST")), "kind": "host", "ready": is_ready(), "you": true})
-		for bot in bots: seats.append({"name": str(bot.get("name", "BOT")), "kind": "bot", "ready": true, "you": false})
-		for player in players(): seats.append({"name": str(player.get("name", "PLAYER")), "kind": "player", "ready": player.get("ready", false), "you": false})
+		seat.call(human, {"name": str(human.get("name", "HOST")), "kind": "host", "ready": is_ready(), "you": true})
+		for bot in bots: seat.call(bot, {"name": str(bot.get("name", "BOT")), "kind": "bot", "ready": true, "you": false})
+		for player in players(): seat.call(player, {"name": str(player.get("name", "PLAYER")), "kind": "player", "ready": player.get("ready", false), "you": false})
 		for index in range(maxi(0, 4 - seats.size())): seats.append({"name": "OPEN SEAT", "kind": "open", "ready": false, "you": false})
 	elif is_joined():
 		for entry in roster:
 			var kind := str(entry.get("kind", "player"))
-			seats.append({"name": str(entry.get("name", "PLAYER")), "kind": kind, "ready": kind == "bot" or entry.get("ready", false),
+			seat.call(entry, {"name": str(entry.get("name", "PLAYER")), "kind": kind, "ready": kind == "bot" or entry.get("ready", false),
 				"you": kind == "player" and int(entry.get("id", -1)) == you})
 		for index in range(open_seats): seats.append({"name": "OPEN SEAT", "kind": "open", "ready": false, "you": false})
 	return seats
 
-## What the host reads out to friends. The port is left out when it is the one joining assumes.
+## The public address lookup failed, so only players on this network can use the shared address.
+func shares_lan_only() -> bool:
+	return host_status.get("public", "").is_empty() and not host_status.get("findingPublic", false)
+
+## What the host reads out to friends; empty while the public address is still being looked up.
+## The port is left out when it is the one joining assumes.
 func share_address() -> String:
 	var ip: String = host_status.get("public", "")
-	if ip.is_empty(): ip = host_status.get("lan", "")
+	if ip.is_empty() and shares_lan_only(): ip = host_status.get("lan", "")
 	if ip.is_empty(): return ""
 	return ip if host_status.get("defaultPort", true) else "%s:%d" % [ip, int(host_status.get("port", DEFAULT_PORT))]
 

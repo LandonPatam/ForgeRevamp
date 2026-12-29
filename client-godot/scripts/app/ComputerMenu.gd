@@ -73,24 +73,27 @@ func layout_home_terminals() -> void:
 	var side := (size.x - size.y * 0.61) * 0.5
 	var width := minf(320 * ui_scale, maxf(120, side - 2 * margin))
 	var available := shelf.position.y - 78 * ui_scale
-	var height := minf(280 * ui_scale, maxf(120, available))
+	var height := minf(340 * ui_scale, maxf(120, available))
 	var top := maxf(58 * ui_scale, (shelf.position.y - height) * 0.5 + 18 * ui_scale)
 	for panel in [party_terminal, friends_terminal]:
 		panel.set_display_scale(ui_scale)
+		panel.collapsed_limit = height
 		panel.size = Vector2(width, minf(height, panel.preferred_height()))
 	var inset := maxf(margin, (side - width) * 0.5)
 	party_terminal.position = Vector2(inset, top)
 	friends_terminal.position = Vector2(size.x - width - inset, top)
 	var friends_expanding: bool = friends_terminal.friends_open or friends_terminal.friends_reveal > 0.0
+	# A parked disk sits below this unit, which then rests higher until its menu opens.
+	if is_instance_valid(session_disk):
+		friends_terminal.collapsed_limit = minf(height, session_disk.position.y - 48 * ui_scale - 8)
+		friends_terminal.position.y = lerpf(48 * ui_scale, top, friends_terminal.friends_reveal)
+		friends_terminal.size.y = friends_terminal.preferred_height()
 	if friends_expanding:
 		var usable := maxf(0.0, shelf.position.y - top - 12 * ui_scale)
 		friends_terminal.size_friends_extension(usable)
 		friends_terminal.size.y = minf(usable, friends_terminal.preferred_height())
 	if is_instance_valid(session_disk):
 		session_disk.visible = not friends_expanding or phase != "idle"
-		if not friends_expanding:
-			friends_terminal.position.y = 48 * ui_scale
-			friends_terminal.size.y = minf(friends_terminal.size.y, session_disk.position.y - friends_terminal.position.y - 8)
 var inserted := false
 var header: Control
 var forge_badge: PanelContainer

@@ -1122,9 +1122,9 @@ func run(root: Control) -> void:
 	app.get_window().size = Vector2i(1600, 1000)
 	if "--app-menu-preview" in OS.get_cmdline_user_args():
 		var party := [
-			{"name":"Host", "kind":"host", "ready":true, "you":true},
-			{"name":"Maya", "kind":"player", "ready":false},
-			{"name":"Bot 1", "kind":"bot", "ready":true},
+			{"name":"Host", "kind":"host", "ready":true, "you":true, "avatar":5},
+			{"name":"Maya", "kind":"player", "ready":false, "avatar":2},
+			{"name":"Bot 1", "kind":"bot", "ready":true, "avatar":1},
 			{"name":"Open seat", "kind":"open", "ready":false}]
 		var friends := [
 			{"name":"Maya", "kind":"friend", "avatar":2, "activity":"Editing a deck"},
@@ -1137,7 +1137,7 @@ func run(root: Control) -> void:
 		app.home_friends_button.text = "Manage friends"
 		app.computer.set_dark_mode(false, false, false)
 		await app.get_tree().create_timer(0.35).timeout
-		var activity: Label = right.rows.get_child(0).get_child(-1)
+		var activity: Label = right.rows.get_child(0).get_node("Text/Activity")
 		if not check(left.meter_values == Vector2i(1, 2) and is_equal_approx(left.ready_fraction, 0.5) and right.rows.get_child_count() == 2 and activity.size.x > 30, "Party readiness and readable friend presence animate into their terminal rows"): return
 		await capture("app-home-terminals-day")
 		app.computer.set_dark_mode(true, false, false)

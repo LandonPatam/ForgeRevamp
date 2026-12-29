@@ -91,6 +91,8 @@ func _ready() -> void:
 	remember = CheckBox.new()
 	remember.text = "Remember me" if docked else "Remember me on this device for 30 days after last use"
 	remember.button_pressed = true
+	if docked:
+		for state in ["normal", "hover", "pressed", "hover_pressed"]: remember.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	form.add_child(remember)
 	var buttons: Container = HFlowContainer.new() if docked else HBoxContainer.new()
 	form.add_child(buttons)
@@ -185,7 +187,9 @@ func _row(person: Dictionary) -> void:
 	var lines := VBoxContainer.new()
 	lines.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(lines)
-	_label(lines, person.name)
+	var title_label := _label(lines, person.name)
+	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title_label.tooltip_text = person.name
 	var actions: Container = HFlowContainer.new() if docked else row
 	if docked: group.add_child(actions)
 	var detail := str(person.get("activity", ""))
@@ -222,7 +226,10 @@ func _refresh() -> void:
 	if form.visible: return
 	self_icon.texture = Portraits.texture(social.me)
 	if title != null: title.text += "   /   " + str(social.me.name)
-	if social.people.is_empty(): _label(roster, "Add a friend above to see when they are online.")
+	if social.people.is_empty():
+		# Unwrapped, this sentence would widen the whole docked form past its glass.
+		var hint := _label(roster, "Add a friend above to see when they are online.", 14 if docked else 16)
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for person in social.people: _row(person)
 
 func _unhandled_key_input(event: InputEvent) -> void:

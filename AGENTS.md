@@ -18,7 +18,7 @@ ForgeUI is a native Godot 4.7.2 Commander frontend using the real Forge engine f
 
 ## File map
 
-- `app/HomeTerminal.gd` displays the home Party and Friends panels. Party uses the existing online lobby and physical PLAY readiness. Friends uses the same social session and sign-in panel as Settings. Keep both panels clear of the CRT, carousel and parked session disk.
+- `app/HomeTerminal.gd` displays the home Party and Friends panels as small desk units from the computer's hardware family (`HomeTerminal.gdshader`: matte plastic case, CRT glass, night light from the computer's side; keycaps and status LEDs on the chin). Party shows four seat bays with portraits, Friends a signal line with one peak per online friend. Party uses the existing online lobby and physical PLAY readiness. Friends uses the same social session and sign-in panel as Settings. Keep both panels clear of the CRT, carousel and parked session disk.
 
 - Optional social service in `social/` runs independently of multiplayer. See `social/README.md`. Godot `app/SocialSession.gd` owns the friends socket and optional remembered session. `app/FriendsPanel.gd` opens from Settings. Keep social login optional and separate from lobby seat credentials. Never send game state or decks to this service.
 

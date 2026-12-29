@@ -375,11 +375,12 @@ func _build_home_terminals() -> void:
 		panel.extent_changed.connect(computer.layout_home_terminals, CONNECT_DEFERRED)
 	computer.party_terminal.heading.text = "PARTY"
 	computer.friends_terminal.heading.text = "FRIENDS"
-	party_host_button = computer.party_terminal.button("Host", _home_host, true)
+	computer.friends_terminal.facing = -1.0
+	party_host_button = computer.party_terminal.button("Host", _home_host)
 	party_join_button = computer.party_terminal.button("Join", _home_join)
 	computer.party_terminal.configure_join(preload("res://scripts/app/MatchPreferences.gd").last_server())
 	computer.party_terminal.join_submitted.connect(_submit_home_join)
-	home_friends_button = computer.friends_terminal.button("Manage", _open_home_friends, true)
+	home_friends_button = computer.friends_terminal.button("Manage", _open_home_friends)
 	computer.friends_terminal.friends_open_changed.connect(_update_home_terminals)
 	computer.layout_home_terminals()
 	_update_home_terminals()
@@ -396,7 +397,10 @@ func _update_home_terminals() -> void:
 	var party_message := "No active lobby"
 	if net.is_hosting() or net.is_joined():
 		party_message = "%d/%d ready" % [ready, humans.size()]
-		if net.is_hosting() and not net.share_address().is_empty(): party_message += "  ·  " + net.share_address()
+		if net.is_hosting():
+			var address: String = net.share_address()
+			party_message += "  ·  " + ("Finding address…" if address.is_empty() else address)
+			if not address.is_empty() and net.shares_lan_only(): party_message += " (your network only)"
 	elif net.role == "connecting": party_message = "Connecting…"
 	if not net.error.is_empty(): party_message = net.error
 	computer.party_terminal.present(seats, party_message)

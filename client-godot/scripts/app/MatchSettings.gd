@@ -576,7 +576,7 @@ func _online_idle(row: Container, typed: String, had_focus: bool) -> void:
 
 func _online_hosting(row: Container) -> void:
 	var address: String = net.share_address()
-	var label := _text("HOSTING  //  FRIENDS TYPE THIS IP:", 15, DIM)
+	var label := _text("HOSTING  //  " + ("SAME NETWORK ONLY:" if not address.is_empty() and net.shares_lan_only() else "FRIENDS TYPE THIS IP:"), 15, DIM)
 	row.add_child(label)
 	var shown := _text(address if not address.is_empty() else "FINDING ADDRESS...", 21)
 	shown.size_flags_horizontal = Control.SIZE_EXPAND_FILL
