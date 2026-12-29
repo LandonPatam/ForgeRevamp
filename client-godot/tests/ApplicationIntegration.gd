@@ -358,19 +358,18 @@ func _console_safe(console: Control) -> bool:
 
 func hardware_controls_check() -> bool:
 	var world: Node3D = app.computer.world
-	var play: Node3D = world.dials[world.PLAY_DIAL]
-	var knobs := {world.PLAY_DIAL: app.computer.start_button, world.DECK_DIAL: app.computer.deck_knob, world.BRIGHT_DIAL: app.computer.bright_knob}
-	for index in knobs:
-		var center: Vector2 = world.window_point(world.dials[index].position)
-		if not check(knobs[index].is_visible_in_tree() and knobs[index].get_rect().has_point(center), "Every knob's hit area covers its rendered knob"): return false
+	for entry in [["play", app.start_button], ["host", app.party_host_button], ["join", app.party_join_button], ["manage", app.home_friends_button], ["invite", app.party_invite_button]]:
+		var drawn: Rect2 = app.computer.photo_rect(world.KEYS[entry[0]], world.view)
+		if not check(entry[1].is_visible_in_tree() and entry[1].get_rect().get_center().distance_to(drawn.get_center()) < 1.0, "Every key's hit area covers its photographed key: " + entry[0]): return false
+	if not check(app.party_invite_button.disabled, "Copying an invite address needs a hosted party"): return false
 	if not await until(func(): return not app.computer.start_button.disabled and world.play_enabled, "PLAY is ready for hover verification"): return false
 	app.computer.start_button.mouse_exited.emit()
 	await app.get_tree().create_timer(0.12).timeout
 	app.computer.start_button.mouse_entered.emit()
-	if not await until(func(): return is_equal_approx(world._dial_glow(world.PLAY_DIAL), 1.0) and app.computer.knob_tag.visible and app.computer.knob_tag.text == "PLAY", "Hover lights the knob and names it"): return false
-	await capture("app-play-knob-hover")
+	if not await until(func(): return is_equal_approx(world.key_states.play.y, 1.0), "Hover lights PLAY"): return false
+	await capture("app-play-key-hover")
 	app.computer.start_button.mouse_exited.emit()
-	if not await until(func(): return is_zero_approx(world._dial_glow(world.PLAY_DIAL)) and not app.computer.knob_tag.visible, "Leaving the knob clears its light and name"): return false
+	if not await until(func(): return is_zero_approx(world.key_states.play.y), "Leaving PLAY clears its hover light"): return false
 	# Real mouse-down, hold and drag-off through the native hit region.
 	var point: Vector2 = app.computer.start_button.get_global_rect().get_center()
 	var press := InputEventMouseButton.new()
@@ -389,7 +388,7 @@ func hardware_controls_check() -> bool:
 		await app.get_tree().process_frame
 		_pointer_input(press)
 	await app.get_tree().create_timer(0.2).timeout
-	if not check(not app.busy and world.play_held and is_equal_approx(play.rotation.z, world.PLAY_TURN), "Mouse-down turns and holds PLAY before its action runs"): return false
+	if not check(not app.busy and world.play_held and is_equal_approx(world.play_travel, 1.0), "Mouse-down presses and holds PLAY before its action runs"): return false
 	await capture("app-play-key-held")
 	motion.position = Vector2(20, app.size.y * 0.45)
 	motion.global_position = motion.position
@@ -403,25 +402,8 @@ func hardware_controls_check() -> bool:
 	if headless: app.computer.start_button.button_up.emit()
 	else: _pointer_input(press)
 	await app.get_tree().create_timer(0.35).timeout
-	if not check(not app.busy and app.view == "menu" and is_zero_approx(play.rotation.z), "Dragging off PLAY springs it back without launching a match"): return false
-	# The other two knobs, by click and by wheel.
-	var first: String = app.selected_id
-	await click_control(app.computer.deck_knob)
-	if not await until(func(): return app.selected_id != first, "The deck knob selects the next disk"): return false
-	if not await until(func(): return is_equal_approx(world.dials[world.DECK_DIAL].rotation.z, wrapf(world.deck_angle, -PI, PI)), "The deck knob turns one step"): return false
-	var wheel := InputEventMouseButton.new()
-	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
-	wheel.pressed = true
-	app.computer.deck_knob.gui_input.emit(wheel)
-	if not await until(func(): return app.selected_id == first and app.selected_deck.get("legal", false), "Scrolling the deck knob back returns to the first disk"): return false
-	var bright: float = world.brightness
-	await click_control(app.computer.bright_knob)
-	if not check(not is_equal_approx(world.brightness, bright) and is_equal_approx(float(world.screen_material.get_shader_parameter("brightness")), world.brightness), "The top knob switches the screen brightness"): return false
-	await app.get_tree().create_timer(0.25).timeout
-	await capture("app-screen-dimmed")
-	await click_control(app.computer.bright_knob)
-	await app.get_tree().create_timer(0.25).timeout
-	return check(is_equal_approx(world.brightness, bright), "A second click restores the screen brightness")
+	if not check(not app.busy and app.view == "menu" and is_zero_approx(world.play_travel), "Dragging off PLAY springs it back without launching a match"): return false
+	return true
 
 func settings_check() -> bool:
 	if not check(app.computer.settings_button.get_global_rect().position.x >= app.computer.editor_button.get_global_rect().end.x and Rect2(Vector2.ZERO, app.size).encloses(app.computer.settings_button.get_global_rect()), "Settings sits beside Deck Editor in the header"): return false
@@ -584,7 +566,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	else: await click_control(app.start_button)
 	if not check(app.busy and app.computer.phase == "play_press", "Physical Play starts the key press before preparing artwork or loading the floppy"): return false
 	await app.get_tree().create_timer(0.03).timeout
-	if not check(app.computer.world.dials[app.computer.world.PLAY_DIAL].rotation.z < -0.05 and not app.computer.world.disk.visible, "PLAY visibly turns before the floppy lifts"): return false
+	if not check(app.computer.world.play_travel > 0.05 and not app.computer.world.disk.visible, "PLAY visibly presses before the floppy lifts"): return false
 	app._render_deck()
 	if not check(app.computer.phase == "play_press", "Background deck refresh cannot reset the PLAY release before a launch key exists"): return false
 	await capture("app-play-button-press")
@@ -595,7 +577,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	if is_instance_valid(app.confirm) and app.confirm.visible:
 		await capture("app-artwork-gate-failure")
 		return check(false, "Artwork gate blocked launch: " + app.confirm.dialog_text)
-	if not check(is_zero_approx(app.computer.world.dials[app.computer.world.PLAY_DIAL].rotation.z), "PLAY has sprung back before the floppy moves"): return false
+	if not check(is_zero_approx(app.computer.world.play_travel), "PLAY has sprung back before the floppy moves"): return false
 	var key: String = app.launch_key
 	await app.get_tree().create_timer(0.6).timeout
 	await capture("app-deck-insertion")
@@ -637,7 +619,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	var disk: Node3D = app.computer.world.disk
 	if not check((disk.quaternion * Vector3.LEFT).dot(Vector3.FORWARD) > 0.999 and (disk.quaternion * Vector3.BACK).dot(Vector3.UP) > 0.999, "Floppy enters shutter-first with its label facing up"): return false
 	var drive: Node3D = app.computer.world
-	if not check(is_equal_approx(disk.position.x, drive.DRIVE_CENTER.x) and disk.scale.y < drive.SLOT_WIDTH and disk.scale.z * 0.04 < 0.08, "Floppy fits the centered drive mouth"): return false
+	if not check(is_equal_approx(disk.position.x, drive.DRIVE_CENTER.x) and disk.scale.y < drive.SLOT_WIDTH and disk.scale.z * 0.04 < 0.095, "Floppy fits the centered drive mouth"): return false
 	print("APP MATCH PID: ", app.match_pid)
 	var driver := Driver.new()
 	driver.ui = app.game
@@ -1126,11 +1108,11 @@ func run(root: Control) -> void:
 	if not await until(func(): return app.selected_deck.get("legal", false), "main menu validates the selected disk for physical Play"): return
 	var idle_party_height: float = left.size.y
 	await click_control(app.party_join_button)
-	if not await until(func(): return left.join_open and left.join_address.has_focus() and is_equal_approx(left.join_row.modulate.a, 1.0) and left.size.y > idle_party_height + 30, "Join expands the Party terminal and focuses its address field"): return
+	if not await until(func(): return left.join_open and left.join_address.has_focus() and is_equal_approx(left.join_row.modulate.a, 1.0) and not left.body.visible and left.get_global_rect().encloses(left.join_row.get_global_rect()), "Join shows its address field on the Party glass and focuses its address field"): return
 	if not check(not is_instance_valid(app.confirm) and left.join_address.is_visible_in_tree(), "Join stays inline without opening a modal"): return
 	await capture("app-inline-join")
 	await press_key(KEY_ESCAPE)
-	if not await until(func(): return not left.join_clip.visible and is_equal_approx(left.size.y, idle_party_height), "Escape returns the Party terminal to its idle size"): return
+	if not await until(func(): return not left.join_clip.visible and left.body.visible and is_equal_approx(left.size.y, idle_party_height), "Escape brings the Party seats back"): return
 	await app.get_tree().process_frame
 	await app.get_tree().process_frame
 	if "--app-night-baseline" in OS.get_cmdline_user_args() or "--app-night-review" in OS.get_cmdline_user_args():
@@ -1196,6 +1178,7 @@ func run(root: Control) -> void:
 		app.computer.friends_terminal.present(friends, "1 online", true)
 		app.party_host_button.text = "Stop hosting"
 		app.party_join_button.hide()
+		await capture("app-home-hosting")
 		app.home_friends_button.text = "Manage friends"
 		await app.get_tree().create_timer(0.35).timeout
 		var activity: Label = right.rows.get_child(0).get_node("Text/Activity")

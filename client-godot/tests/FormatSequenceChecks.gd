@@ -52,7 +52,7 @@ func run(driver: RefCounted) -> bool:
 	# Let the native resize and projected key hit areas settle before the next
 	# test measures a 30ms key downstroke.
 	await app.get_tree().create_timer(0.3).timeout
-	menu._position_play_button()
+	menu._position_keys()
 	app._update_status()
 	print("PASS: format cleanup gate, timeout, silent capture matrix, resize and interruption")
 	return true

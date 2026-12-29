@@ -2,10 +2,10 @@ extends Control
 signal quit_requested
 signal verification_started
 const Segments = preload("res://scripts/app/StartupSegments.gd")
-const INK := Color("ffe2b0")
-const DIM := Color("b87a45")
-const DARK := Color("1c070c")
-const RED := Color("ff8f9c")
+const INK := Color("70d6bc")
+const DIM := Color("3d8373")
+const DARK := Color("061712")
+const RED := Color("e78276")
 const STAGES := ["starting", "cards", "catalog", "connecting", "ready", "online", "complete"]
 const VALUES := [0.0, 0.08, 0.55, 0.82, 0.90, 0.95, 1.0]
 # Visual estimates ease forward while a real milestone is in progress. These
@@ -131,11 +131,11 @@ func _row(y: float, label: String, value: String, ready: bool = false) -> void:
 	_text(Vector2(328, y), value, 18, INK if ready else DIM)
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("0f0407"))
+	draw_rect(Rect2(Vector2.ZERO, size), Color("020b08"))
 	if font == null: return
 	draw_set_transform(layout_origin, 0.0, Vector2.ONE * layout_scale)
 	var bounds := Rect2(40, 48, 1200, 704)
-	draw_rect(bounds.grow(5), Color(0.62, 0.16, 0.18, 0.16), false, 6)
+	draw_rect(bounds.grow(5), Color(0.12, 0.43, 0.34, 0.14), false, 6)
 	draw_rect(bounds, DARK)
 	draw_rect(bounds, INK, false, 2)
 	draw_rect(bounds.grow(-7), DIM, false, 1)
@@ -184,7 +184,7 @@ func _draw() -> void:
 	_text(Vector2(74, 740), "FORGE / " + ("CONNECTION REQUIRED" if failed else ("ALL SYSTEMS READY" if phase == "verified" else "PLEASE WAIT - STARTING SERVICES")), 12, DIM)
 	# Fine phosphor rows across the terminal, without a separate image panel.
 	for y in range(52, 730, 3):
-		draw_line(Vector2(48, y), Vector2(1232, y), Color(0.03, 0.0, 0.005, 0.13), 1)
+		draw_line(Vector2(48, y), Vector2(1232, y), Color(0.0, 0.02, 0.015, 0.13), 1)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if is_visible_in_tree() and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
