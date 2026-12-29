@@ -65,6 +65,19 @@ final class DeckLibrary {
         return new Deck(proxy.getDeck());
     }
 
+    /** A legal deck of the player's own, one not already at the table while there is a choice. */
+    String randomSaved(Set<String> used) throws Exception {
+        List<String> legal = new ArrayList<>();
+        for (JsonElement item : list().getAsJsonArray("decks")) {
+            JsonObject deck = item.getAsJsonObject();
+            if (string(deck, "source", "").equals("custom") && deck.get("legal").getAsBoolean()) legal.add(string(deck, "id", ""));
+        }
+        BridgeProtocol.require(!legal.isEmpty(), "Save a legal Commander deck before giving a bot a random one of yours");
+        List<String> fresh = legal.stream().filter(id -> !used.contains(id)).toList();
+        List<String> pool = fresh.isEmpty() ? legal : fresh;
+        return pool.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(pool.size()));
+    }
+
     Path playableDeck(String id) {
         if (isPrecon(id)) {
             Deck deck = precon(id);

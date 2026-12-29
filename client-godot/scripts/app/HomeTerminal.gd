@@ -4,6 +4,9 @@ extends PanelContainer
 signal extent_changed
 signal join_submitted(address: String)
 signal friends_open_changed
+signal seat_pressed(entry: Dictionary)
+signal seat_menu(entry: Dictionary, portrait: Rect2)
+signal friend_action(friend: String, action: String)
 
 const T = preload("res://scripts/ui/TerminalStyle.gd")
 const P = preload("res://scripts/ui/Palette.gd")
@@ -19,17 +22,53 @@ const SHADOW := 26.0
 const TRACE_HEIGHT := 38.0
 const FRIEND_ROW := 40.0
 const NO_SEAT := {"name": "", "kind": "none", "ready": false}
-const STATE_COLORS := {"Ready": LIT, "Menu": LIT, "Hosting": T.ACCENT, "Waiting": T.ACCENT, "Request": T.ACCENT,
+const STATE_COLORS := {"Ready": LIT, "Menu": LIT, "Hosting": T.ACCENT, "Waiting": T.ACCENT, "Request": T.ACCENT, "Party invite": T.ACCENT, "Invited": T.ACCENT,
 	"In a game": Color("f5bf8e"), "Editing a deck": Color("8fcaff"), "Away": Color("e1c58a"), "In a lobby": Color("9cdcd8")}
 
 ## One seat at the table: a portrait well, a ready light under it, name and state.
+## An empty bay with act "add" offers a bot; act "bot" removes it, or opens its decks on a right-click.
 class SeatBay extends Control:
+	signal pressed
+	signal menu
 	var entry: Dictionary
 	var state := ""
 	var unit := 1.0
 	var index := 0
 	var clock := 0.0
 	var wide := false
+
+	var hovered := false
+	var hover := 0.0
+
+	func _ready() -> void:
+		if entry.get("act", "") == "": return
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		mouse_entered.connect(func(): hovered = true)
+		mouse_exited.connect(func(): hovered = false)
+
+	func _process(delta: float) -> void:
+		var next := move_toward(hover, float(hovered), delta / 0.12)
+		if next == hover: return
+		hover = next
+		queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if entry.get("act", "") == "" or not event is InputEventMouseButton or not event.pressed: return
+		if event.button_index == MOUSE_BUTTON_LEFT: pressed.emit()
+		elif event.button_index == MOUSE_BUTTON_RIGHT and entry.act == "bot": menu.emit()
+		else: return
+		accept_event()
+
+	func portrait_rect() -> Rect2:
+		var side := well()
+		return Rect2(0.0 if wide else (size.x - side) * 0.5, 0, side, side).abs()
+
+	## A plus for an empty bay; the same strokes turned 45 degrees mean remove.
+	func _cross(rect: Rect2, turned: bool, color: Color) -> void:
+		var arm := rect.size.x * 0.16
+		for axis in [Vector2.RIGHT, Vector2.DOWN]:
+			var way: Vector2 = axis.rotated(PI / 4 if turned else 0.0) * arm
+			draw_line(rect.get_center() - way, rect.get_center() + way, color, 2.0 * unit)
 
 	func well() -> float: return 30.0 * unit if wide else minf(size.x, 62.0 * unit)
 
@@ -48,18 +87,24 @@ class SeatBay extends Control:
 				var at: Vector2 = rect.position + corner * side + inward * unit * 0.75
 				draw_line(at - Vector2(inward.x * unit * 0.75, 0), at + Vector2(inward.x * arm, 0), ink, 1.5 * unit)
 				draw_line(at, at + Vector2(0, inward.y * arm), ink, 1.5 * unit)
+			if entry.get("act", "") == "add":
+				draw_rect(rect, Color(INK, 0.10 * hover))
+				_cross(rect, false, DIM.lerp(INK, maxf(hover, glow * 0.5)))
 		else:
 			draw_rect(rect, Color("0d3a35"))
 			var portrait := Portraits.texture(entry)
 			if portrait != null: draw_texture_rect(portrait, rect, false)
 			else: _text(str(entry.name).left(1).to_upper(), rect.position.y + side * 0.68, 26 if not wide else 16, INK, rect.position.x, side, HORIZONTAL_ALIGNMENT_CENTER)
+			if entry.get("act", "") == "bot" and hover > 0.0:
+				draw_rect(rect, Color(0.01, 0.07, 0.07, 0.68 * hover))
+				_cross(rect, true, Color(INK, hover))
 		if entry.kind == "none": return
 		var color: Color = STATE_COLORS.get(state, DIM)
 		if not vacant:
 			var light := color
 			if state == "Waiting": light.a = 0.7 + 0.25 * sin(clock * 3.2)
 			draw_rect(Rect2(rect.position.x, rect.end.y + (1 if wide else 4) * unit, side, (2 if wide else 3) * unit), light)
-		var title: String = "Seat %d" % (index + 1) if vacant else "You" if entry.get("you", false) else str(entry.name)
+		var title: String = ("Add bot" if hover > 0.5 else "Seat %d" % (index + 1)) if vacant else "You" if entry.get("you", false) else str(entry.name)
 		if wide:
 			var from := side + 10 * unit
 			_text(state, 20 * unit, 12, color, from, size.x - from, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -471,7 +516,7 @@ func _fit_body() -> void:
 		_set_body_extent(extent)
 
 func _update_meter(entries: Array, friends: bool) -> void:
-	var seats := entries.filter(func(entry): return not friends and entry.kind in ["host", "player"])
+	var seats := entries.filter(func(entry): return not friends and entry.kind in ["host", "player"] and not entry.get("solo", false))
 	var next := Vector2i(seats.filter(func(entry): return entry.ready).size(), seats.size())
 	if next == meter_values: return
 	meter_values = next
@@ -574,8 +619,11 @@ func _set_join_extent(value: float) -> void:
 
 func _state(entry: Dictionary, friends: bool) -> String:
 	if friends:
+		if entry.get("action", "") == "join": return "Party invite"
+		if entry.get("action", "") == "invited": return "Invited"
 		if entry.kind == "friend": return str(entry.get("activity", ""))
 		return {"incoming": "Request", "sent": "Sent", "blocked": "Blocked"}.get(entry.kind, "")
+	if entry.get("solo", false): return ""
 	return {"open": "Open", "bot": "Bot", "none": ""}.get(entry.kind, "Ready" if entry.ready else "Waiting")
 
 func _friend_row(entry: Dictionary) -> Control:
@@ -606,7 +654,22 @@ func _friend_row(entry: Dictionary) -> Control:
 	activity.name = "Activity"
 	activity.add_theme_font_size_override("font_size", roundi(12 * display_scale))
 	activity.add_theme_color_override("font_color", STATE_COLORS.get(state, DIM))
+	match entry.get("action", ""):
+		"invite": _row_button(row, entry, "Invite", "invite", false, "Invite %s to your party" % entry.name)
+		"inviting": _row_button(row, entry, "Inviting…", "", false, "Waiting for your lobby's address").disabled = true
+		"join":
+			_row_button(row, entry, "Join", "join", true, "Join %s's party" % entry.name)
+			_row_button(row, entry, "×", "decline", false, "Decline")
 	return row
+
+func _row_button(row: Control, entry: Dictionary, text: String, action: String, primary: bool, hint: String) -> Button:
+	# Deferred: the press rebuilds this row.
+	var node := _add_button(row, text, func(): friend_action.emit.call_deferred(str(entry.name), action), primary)
+	node.tooltip_text = hint
+	node.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	node.custom_minimum_size.y = 28 * display_scale
+	node.add_theme_font_size_override("font_size", roundi(13 * display_scale))
+	return node
 
 func _seat_bay(entry: Dictionary, index: int) -> Control:
 	var bay := SeatBay.new()
@@ -616,6 +679,13 @@ func _seat_bay(entry: Dictionary, index: int) -> Control:
 	bay.clock = elapsed
 	bay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if entry.kind != "none": bay.tooltip_text = str(entry.name) + (" (you)" if entry.get("you", false) else "")
+	if entry.get("act", "") == "add": bay.tooltip_text = "Add a bot"
+	elif entry.get("act", "") == "bot": bay.tooltip_text = "%s\n%s\nClick to remove  ·  Right-click for decks" % [entry.name, entry.get("deck", "")]
+	# Deferred: the press rebuilds this row of bays.
+	bay.pressed.connect(func(): seat_pressed.emit.call_deferred(entry))
+	bay.menu.connect(func():
+		var well: Rect2 = bay.portrait_rect()
+		seat_menu.emit.call_deferred(entry, Rect2(bay.global_position + well.position, well.size)))
 	return bay
 
 func present(entries: Array, message: String, friends := false) -> void:

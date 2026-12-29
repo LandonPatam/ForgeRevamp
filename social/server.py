@@ -17,6 +17,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 ROOT = Path(os.environ.get("FORGE_SOCIAL_DATA", "data"))
 DAY = 86400
+ADDRESS = re.compile(r"[A-Za-z0-9.-]{1,120}(:[0-9]{1,5})?")
 ACTIVITIES = {"Menu", "Editing a deck", "Hosting", "In a lobby", "In a game", "Away"}
 @asynccontextmanager
 async def lifespan(_app):
@@ -186,6 +187,8 @@ def change(db, uid, msg):
         db.execute("DELETE FROM blocks WHERE owner=? AND target=?", (uid, other))
     elif op in ("block", "remove"):
         db.execute("DELETE FROM links WHERE " + pair, both)
+        drop_invites(uid, other)
+        drop_invites(other, uid)
         if op == "block":
             db.execute("INSERT OR IGNORE INTO blocks VALUES (?,?)", (uid, other))
     elif op == "accept":
@@ -203,11 +206,50 @@ def change(db, uid, msg):
         raise ValueError("Unknown request.")
 
 
+def drop_invites(host, guest):
+    for client in clients.values():
+        if client["uid"] == host:
+            client["invites"].pop(guest, None)
+
+
+def party(client, uid, db, msg):
+    """Invitations live on the host's connection only: never stored, gone when it closes."""
+    op, target = msg["op"], str(msg.get("target", ""))
+    if op == "uninvite" and not target:
+        client["invites"].clear()
+        return
+    row = db.execute("SELECT id FROM users WHERE name=?", (target,)).fetchone()
+    if not row:
+        raise ValueError("Player unavailable.")
+    other = row[0]
+    if op == "uninvite":
+        client["invites"].pop(other, None)
+    elif op == "decline":
+        drop_invites(other, uid)
+    else:
+        address, lan = msg.get("address"), msg.get("lan", "")
+        if not isinstance(address, str) or not ADDRESS.fullmatch(address) or not isinstance(lan, str) \
+                or (lan and not ADDRESS.fullmatch(lan)):
+            raise ValueError("Invalid party address.")
+        if not db.execute("SELECT 1 FROM links WHERE accepted=1 AND "
+                          "((sender=? AND recipient=?) OR (sender=? AND recipient=?))",
+                          (uid, other, other, uid)).fetchone():
+            raise ValueError("Player unavailable.")
+        if not any(c["uid"] == other for c in clients.values()):
+            raise ValueError("That friend is offline.")
+        client["invites"][other] = {"address": address, "lan": lan}
+
+
 def snapshot(db, uid):
     def profile(who, presence=False):
         user = dict(db.execute("SELECT name,avatar,last_seen FROM users WHERE id=?", (who,)).fetchone())
         if presence:
             user["activity"] = next((c["activity"] for c in clients.values() if c["uid"] == who), "Offline")
+            if any(c["uid"] == uid and who in c["invites"] for c in clients.values()):
+                user["invited"] = True
+            offer = next((c["invites"][uid] for c in clients.values() if c["uid"] == who and uid in c["invites"]), None)
+            if offer:
+                user["party"] = offer
         else:
             del user["last_seen"]
         return user
@@ -260,7 +302,7 @@ async def socket(ws: WebSocket):
             raise ValueError("Invalid request.")
         uid, key, token = await login(msg)
         await ws.send_json({"type": "authenticated", "token": token})
-        client = {"uid": uid, "activity": "Menu", "updated": asyncio.Event()}
+        client = {"uid": uid, "activity": "Menu", "invites": {}, "updated": asyncio.Event()}
         clients[ws] = client
         sender = asyncio.create_task(send_states(ws, client))
         publish()
@@ -282,6 +324,8 @@ async def socket(ws: WebSocket):
                         db.execute("DELETE FROM sessions WHERE hash=?", (key,))
                     elif op == "presence" and msg.get("activity") in ACTIVITIES:
                         client["activity"] = msg["activity"]
+                    elif op in ("invite", "uninvite", "decline"):
+                        party(client, uid, db, msg)
                     else:
                         change(db, uid, msg)
                 if op == "logout":

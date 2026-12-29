@@ -1,6 +1,7 @@
 package forgeui.bridge;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import forge.deck.DeckFormat;
 import forge.gui.GuiBase;
 import forge.model.FModel;
@@ -30,6 +31,17 @@ public final class PreconLibraryIntegration {
         var directory = Files.createTempDirectory(Path.of("../client-godot/artifacts"), "precon-library-");
         Files.writeString(directory.resolve("Mine.dck"), "[metadata]\nName=Mine\n[Commander]\n1 Sauron, the Dark Lord|LTR\n[Main]\n99 Swamp\n");
         var library = new DeckLibrary(directory);
+        // A bot's "one of your decks": never an illegal one, and one nobody has while there is a choice.
+        Files.writeString(directory.resolve("Broken.dck"), "[metadata]\nName=Broken\n[Main]\n5 Swamp\n");
+        require(library.randomSaved(java.util.Set.of()).equals("Mine.dck"), "Only legal saved decks are drawn");
+        require(library.randomSaved(java.util.Set.of("Mine.dck")).equals("Mine.dck"), "A deck in use is still drawn when it is the only one");
+        Files.copy(directory.resolve("Mine.dck"), directory.resolve("Other.dck"));
+        for (int draw = 0; draw < 20; draw++) require(library.randomSaved(java.util.Set.of("Mine.dck")).equals("Other.dck"), "An unused deck is preferred");
+        var table = MatchSetup.prepare(JsonParser.parseString("{\"human\":{\"name\":\"Me\"},\"bots\":[{\"name\":\"Bot\",\"mode\":\"randomSaved\"}]}").getAsJsonObject(), library, "Mine.dck");
+        var drawn = table.getAsJsonArray("bots").get(0).getAsJsonObject();
+        require(drawn.get("mode").getAsString().equals("saved") && drawn.get("deckFile").getAsString().endsWith("Other.dck"), "The match receives an ordinary saved deck");
+        Files.delete(directory.resolve("Other.dck"));
+        Files.delete(directory.resolve("Broken.dck"));
 
         long started = System.nanoTime();
         var listed = library.handle(op("list")).getAsJsonArray("decks");

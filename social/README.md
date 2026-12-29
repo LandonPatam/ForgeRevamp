@@ -52,6 +52,16 @@ on disconnect. The service stores Argon2id password hashes, hashed invitation
 and session tokens, account profiles, friendships, blocks and last-seen times.
 It receives no hand, deck or game information beyond a short activity label.
 
+## Party invitations
+
+**Invite** on an online friend's row (home Friends list or Manage friends) opens a lobby if
+needed and offers that friend a seat. **Join** on their side connects with their selected deck.
+The host's public and same-network addresses pass through the service to that friend only.
+They are held in memory on the host's connection, never stored, and dropped when the friend
+joins or declines, the lobby closes, the match starts or the host disconnects. The service does
+not relay the game: the host's port must still be reachable (see `docs/online-play.md`).
+Update the server before the game builds; an older server answers that it needs an update.
+
 ## Operations
 
 Use one server process. Live sockets are tracked in memory. A Docker named volume
@@ -65,7 +75,7 @@ sudo docker compose exec -T social python server.py backup
 
 Keep separate private copies for disk failure. Rebuild using the startup command.
 Do not remove the volume when updating. There is no account reset UI, match
-relay, game invitation system or synchronization of saves in this version.
+relay or synchronization of saves in this version.
 
 ## Local checks
 

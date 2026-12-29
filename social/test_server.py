@@ -63,6 +63,49 @@ class SocialTest(unittest.TestCase):
                 denied.send_json(dict(op="resume", token=token))
                 self.assertEqual(denied.receive_json()["type"], "expired")
 
+    def test_party_invites(self):
+        def join(ws, name):
+            ws.send_json(dict(op="register", name=name, password="a test password", invite=server.invite()))
+            ws.receive_json()
+            ws.receive_json()
+
+        offer = dict(op="invite", target="Guest", address="203.0.113.5", lan="192.168.1.4:36743")
+        with TestClient(server.app) as app, app.websocket_connect("/ws") as guest:
+            join(guest, "Guest")
+            with app.websocket_connect("/ws") as host:
+                join(host, "Host")
+                host.send_json(offer)  # Strangers cannot invite.
+                self.assertEqual(host.receive_json()["message"], "Player unavailable.")
+                host.send_json(dict(op="add", target="Guest"))
+                host.receive_json()
+                guest.receive_json()
+                host.send_json(offer)  # Neither can an unanswered request.
+                self.assertEqual(host.receive_json()["type"], "error")
+                guest.send_json(dict(op="accept", target="Host"))
+                host.receive_json()
+                guest.receive_json()
+                for bad in ["", "a b", "http://x/", "x" * 200, None, 5]:
+                    host.send_json(dict(offer, address=bad))
+                    self.assertEqual(host.receive_json()["message"], "Invalid party address.")
+                host.send_json(offer)
+                self.assertTrue(host.receive_json()["people"][0]["invited"])
+                seen = guest.receive_json()["people"][0]
+                self.assertEqual(seen["party"], {"address": "203.0.113.5", "lan": "192.168.1.4:36743"})
+                guest.send_json(dict(op="decline", target="Host"))
+                self.assertNotIn("invited", host.receive_json()["people"][0])
+                self.assertNotIn("party", guest.receive_json()["people"][0])
+                host.send_json(offer)
+                host.receive_json()
+                self.assertIn("party", guest.receive_json()["people"][0])
+                host.send_json(dict(op="uninvite"))
+                host.receive_json()
+                self.assertNotIn("party", guest.receive_json()["people"][0])
+                host.send_json(offer)
+                host.receive_json()
+                self.assertIn("party", guest.receive_json()["people"][0])
+            # The host's connection closing withdraws its invitations.
+            self.assertNotIn("party", guest.receive_json()["people"][0])
+
     def test_renewal(self):
         with server.database() as db:
             db.execute("INSERT INTO sessions VALUES ('hash',1,?,1)", (server.now()+1,))

@@ -8,6 +8,8 @@ signal match_started(url: String, token: String)
 const NET_VERSION := 5
 const DEFAULT_PORT := 36743
 const CONNECT_TIMEOUT_MS := 10000
+## A same-network address either answers at once or is somebody else's network.
+const LAN_TIMEOUT_MS := 3000
 ## After the host ends a match its lobby reopens on the same port; a joined player rejoins it,
 ## retrying while the host's match process lets go of the port.
 const REJOIN_WINDOW_MS := 30000
@@ -32,6 +34,8 @@ var server_host := ""
 var server_port := DEFAULT_PORT
 var connect_deadline := 0
 var join_message: Dictionary = {}
+## A second address to try when the first cannot be reached (friend invitations).
+var fallback := ""
 var status_timer: Timer
 var deck_request := -1
 ## How this player last joined (address, profile, deck), kept for rejoining after the match.
@@ -100,6 +104,20 @@ func share_address() -> String:
 	if ip.is_empty(): return ""
 	return ip if host_status.get("defaultPort", true) else "%s:%d" % [ip, int(host_status.get("port", DEFAULT_PORT))]
 
+## This host's address on its own network, for a friend in the same house.
+func lan_address() -> String:
+	var ip := str(host_status.get("lan", ""))
+	return "" if ip.is_empty() else "%s:%d" % [ip, int(host_status.get("port", DEFAULT_PORT))]
+
+## An invitation's addresses in the order worth trying. Many routers cannot reach their own public
+## address from inside, so a device that looks to be on the host's network tries that one first.
+static func invite_route(public: String, lan: String, local: PackedStringArray) -> Array:
+	var near := lan.get_slice(":", 0)
+	var prefix := near.substr(0, near.rfind(".") + 1)
+	var same := not prefix.is_empty() and Array(local).any(func(ip): return ip.begins_with(prefix))
+	if not same or lan == public: return [public, ""]
+	return [lan, public]
+
 func host(config: Dictionary, discover := true) -> void:
 	if not is_idle(): return
 	error = ""
@@ -119,7 +137,7 @@ func library_lost() -> void:
 		_become_idle("The connection to Forge was lost, so hosting has stopped.")
 
 ## Starts joining: the host must be able to read the deck before it gives up a seat.
-func join(text: String, profile: Dictionary, selected_deck: String) -> void:
+func join(text: String, profile: Dictionary, selected_deck: String, second := "") -> void:
 	if not is_idle(): return
 	var parsed := parse_address(text)
 	if parsed.is_empty():
@@ -127,6 +145,7 @@ func join(text: String, profile: Dictionary, selected_deck: String) -> void:
 		changed.emit()
 		return
 	error = ""
+	fallback = second
 	address = text.strip_edges()
 	server_host = parsed.host
 	server_port = parsed.port
@@ -233,7 +252,7 @@ func _open_socket() -> void:
 	socket.inbound_buffer_size = 8 * 1024 * 1024
 	# A join carries a whole deck and a portrait, well over the 64 KiB default.
 	socket.outbound_buffer_size = 2 * 1024 * 1024
-	connect_deadline = Time.get_ticks_msec() + CONNECT_TIMEOUT_MS
+	connect_deadline = Time.get_ticks_msec() + (CONNECT_TIMEOUT_MS if fallback.is_empty() else LAN_TIMEOUT_MS)
 	if socket.connect_to_url("ws://%s:%d/ws" % [server_host, server_port]) != OK:
 		_become_idle("That address could not be used. Check the IP the host gave you.")
 
@@ -264,7 +283,7 @@ func _process(_delta: float) -> void:
 		var message = JSON.parse_string(socket.get_packet().get_string_from_utf8())
 		if message is Dictionary: _lobby_message(message)
 	if socket == null or state == WebSocketPeer.STATE_OPEN: return
-	if (state == WebSocketPeer.STATE_CLOSED or Time.get_ticks_msec() > connect_deadline) and _retry_rejoin(): return
+	if (state == WebSocketPeer.STATE_CLOSED or Time.get_ticks_msec() > connect_deadline) and (_retry_rejoin() or _try_fallback()): return
 	if state == WebSocketPeer.STATE_CLOSED:
 		_become_idle("Could not reach that host. Check the IP, and that the host's port is open." if role == "connecting" else "The connection to the host was lost.")
 	elif role == "connecting" and Time.get_ticks_msec() > connect_deadline:
@@ -278,6 +297,21 @@ func _retry_rejoin() -> bool:
 	socket = null
 	join_message = _rejoin_message()
 	retry_at = Time.get_ticks_msec() + REJOIN_RETRY_MS
+	return true
+
+func _try_fallback() -> bool:
+	if role != "connecting" or fallback.is_empty(): return false
+	var parsed := parse_address(fallback)
+	if parsed.is_empty(): return false
+	address = fallback
+	fallback = ""
+	server_host = parsed.host
+	server_port = parsed.port
+	rejoin_info.address = address
+	if socket != null: socket.close()
+	socket = null
+	join_message = _rejoin_message()
+	_open_socket()
 	return true
 
 func _rejoin_message() -> Dictionary:
@@ -317,6 +351,7 @@ func _lobby_message(message: Dictionary) -> void:
 func _become_idle(message: String) -> void:
 	retry_at = 0
 	rejoin_until = 0
+	fallback = ""
 	if socket != null: socket.close()
 	socket = null
 	role = OFFLINE_ROLE

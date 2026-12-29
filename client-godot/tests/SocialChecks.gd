@@ -24,6 +24,36 @@ func make_session(path: String) -> Node:
 	root.add_child(node)
 	return node
 
+## An unreachable first address falls through to the invitation's other one.
+func route_check() -> void:
+	var Net := preload("res://scripts/app/OnlineSession.gd")
+	var local := PackedStringArray(["fe80::1", "192.168.1.20"])
+	assert(Net.invite_route("203.0.113.5", "192.168.1.4:36743", local) == ["192.168.1.4:36743", "203.0.113.5"])
+	assert(Net.invite_route("203.0.113.5", "10.0.0.4:36743", local) == ["203.0.113.5", ""])
+	assert(Net.invite_route("203.0.113.5", "", local) == ["203.0.113.5", ""])
+	var listener := TCPServer.new()
+	assert(listener.listen(0, "127.0.0.1") == OK)
+	var net := Net.new()
+	root.add_child(net)
+	net.join("127.0.0.1:9", {"name": "Guest"}, "deck", "127.0.0.1:%d" % listener.get_local_port())
+	net.join_message.deckData = "deck"
+	net.rejoin_info.deckData = "deck"
+	net._open_socket()
+	await wait_for(listener.is_connection_available, "fallback address")
+	if failed: return
+	var peer := WebSocketPeer.new()
+	peer.accept_stream(listener.take_connection())
+	var joined := func():
+		peer.poll()
+		return peer.get_available_packet_count() > 0
+	await wait_for(joined, "join through the fallback")
+	if failed: return
+	var message: Dictionary = JSON.parse_string(peer.get_packet().get_string_from_utf8())
+	assert(message.type == "join" and message.deckData == "deck")
+	assert(net.rejoin_info.address == net.address and net.fallback.is_empty())
+	net.leave()
+	net.queue_free()
+
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 3:
@@ -61,6 +91,17 @@ func run() -> void:
 	await wait_for(func(): return a.people.size() == 1 and a.people[0].get("activity") == "In a game", "presence")
 	if failed: return
 	assert(panel.roster.get_child_count() == 1 and panel.docked)
+	var arrivals: Array = []
+	b.invited_by.connect(func(friend): arrivals.append(friend))
+	a.invite(b.me.name, "127.0.0.1:9", "")
+	await wait_for(func(): return b.friend(a.me.name).has("party") and a.friend(b.me.name).get("invited", false), "party invitation")
+	if failed: return
+	assert(arrivals == [a.me.name] and b.friend(a.me.name).party.address == "127.0.0.1:9")
+	b.send("decline", a.me.name)
+	await wait_for(func(): return not a.friend(b.me.name).has("invited") and not b.friend(a.me.name).has("party"), "declined invitation")
+	if failed: return
+	await route_check()
+	if failed: return
 	terminal.set_friends_open(false)
 	await wait_for(func(): return not terminal.friends_scroll.visible, "collapse retains the signed-in session")
 	if failed: return
@@ -83,5 +124,5 @@ func run() -> void:
 	await wait_for(func(): return b.me.is_empty(), "second logout")
 	for file in [path, path + "-b"]:
 		if FileAccess.file_exists(file): DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
-	print("PASS: Godot registration, presence, remembered login and logout")
+	print("PASS: Godot registration, presence, party invitations, remembered login and logout")
 	quit(0)

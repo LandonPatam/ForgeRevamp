@@ -71,6 +71,14 @@ var party_join_button: Button
 var home_friends_button: Button
 var home_party_ready := false
 var last_social_input := 0
+## Friends to invite once this host's lobby has an address to give them.
+var party_queue: Array = []
+var party_invited := false
+## The friend whose invitation is being joined.
+var party_inviter := ""
+var invite_toast: Label
+var bot_picker: Control
+var bot_catalog_request := -1
 ## This game is someone else's: its engine runs on the host, so this app starts and stops nothing.
 var remote_game := false
 var remote_token := ""
@@ -84,8 +92,9 @@ func _process(delta: float) -> void:
 	if is_instance_valid(computer) and is_instance_valid(computer.party_terminal):
 		var terminals_visible: bool = not busy and computer.phase == "idle" and view in ["menu", "commander"]
 		computer.party_terminal.visible = terminals_visible
+		if is_instance_valid(bot_picker) and not terminals_visible: bot_picker.close()
 		computer.friends_terminal.visible = terminals_visible
-		computer.home_dialog_open = is_instance_valid(confirm) and confirm.visible
+		computer.home_dialog_open = (is_instance_valid(confirm) and confirm.visible) or is_instance_valid(bot_picker)
 	if social != null and not social.me.is_empty():
 		var activity := "Menu"
 		if Time.get_ticks_msec() - last_social_input > 300000: activity = "Away"
@@ -178,6 +187,8 @@ func _ready() -> void:
 		social.path = remote_store.path + ".social-test"
 	add_child(social)
 	social.changed.connect(_update_home_terminals)
+	social.party_pressed.connect(_party_action)
+	social.invited_by.connect(_party_invitation)
 	last_social_input = Time.get_ticks_msec()
 	status_timer = Timer.new()
 	status_timer.wait_time = 0.6
@@ -380,6 +391,9 @@ func _build_home_terminals() -> void:
 	party_join_button = computer.party_terminal.button("Join", _home_join)
 	computer.party_terminal.configure_join(preload("res://scripts/app/MatchPreferences.gd").last_server())
 	computer.party_terminal.join_submitted.connect(_submit_home_join)
+	computer.party_terminal.seat_pressed.connect(_seat_pressed)
+	computer.party_terminal.seat_menu.connect(_open_bot_decks)
+	computer.friends_terminal.friend_action.connect(_party_action)
 	home_friends_button = computer.friends_terminal.button("Manage", _open_home_friends)
 	computer.friends_terminal.friends_open_changed.connect(_update_home_terminals)
 	computer.layout_home_terminals()
@@ -387,14 +401,15 @@ func _build_home_terminals() -> void:
 
 func _update_home_terminals() -> void:
 	if not is_instance_valid(party_host_button): return
-	var seats: Array = net.party(match_preferences.human, match_preferences.bots)
-	var humans := seats.filter(func(seat): return seat.kind in ["host", "player"])
+	var seats := _home_seats()
+	var humans := seats.filter(func(seat): return seat.kind in ["host", "player"] and not seat.get("solo", false))
 	var ready := humans.filter(func(seat): return seat.ready).size()
 	var all_ready := not humans.is_empty() and ready == humans.size()
 	if all_ready and not home_party_ready and computer.party_terminal.is_visible_in_tree():
 		computer.world.pulse_ready_led()
 	home_party_ready = all_ready
-	var party_message := "No active lobby"
+	var party_message := "Solo  ·  %d bot%s" % [match_preferences.bots.size(), "" if match_preferences.bots.size() == 1 else "s"]
+	if match_preferences.bots.is_empty(): party_message = "Add a bot, or host for friends"
 	if net.is_hosting() or net.is_joined():
 		party_message = "%d/%d ready" % [ready, humans.size()]
 		if net.is_hosting():
@@ -412,12 +427,176 @@ func _update_home_terminals() -> void:
 	party_join_button.disabled = party_host_button.disabled
 	computer.party_terminal.set_join_available(not party_join_button.disabled and net.is_idle())
 	var friends: Array = social.people.filter(func(person): return person.kind != "blocked")
+	var actions := _party_actions(friends, seats)
+	social.set_party_actions(actions)
+	friends = friends.map(func(person):
+		var entry: Dictionary = person.duplicate()
+		entry.action = actions.get(person.name, "") if person.kind == "friend" else ""
+		return entry)
+	# An invitation waits at the top of the list.
+	friends = friends.filter(func(person): return person.action == "join") + friends.filter(func(person): return person.action != "join")
 	var count := friends.filter(func(person): return person.kind == "friend" and person.activity != "Offline").size()
 	var friend_message: String = social.status if social.me.is_empty() else "%d online  ·  %s" % [count, social.me.name]
 	if friend_message == "Offline": friend_message = "Sign in to see friends"
 	if not social.me.is_empty() and friends.is_empty(): friend_message = "No friends added"
+	elif not social.me.is_empty() and social.status != "Connected": friend_message = social.status
 	computer.friends_terminal.present(friends, friend_message, true)
 	home_friends_button.text = "Close" if computer.friends_terminal.friends_open else ("Sign in" if social.me.is_empty() else "Manage friends")
+
+## The Party unit's four seats. With no lobby they are the solo table: you, your bots, free seats.
+func _home_seats() -> Array:
+	var seats: Array = net.party(match_preferences.human, match_preferences.bots)
+	if net.is_idle():
+		var human: Dictionary = match_preferences.human
+		seats = [{"name": str(human.get("name", "You")), "kind": "host", "ready": false, "you": true, "solo": true, "avatar": human.get("avatar", 0), "portrait": human.get("portrait", "")}]
+		for bot in match_preferences.bots: seats.append({"name": str(bot.get("name", "Bot")), "kind": "bot", "ready": true, "you": false, "avatar": bot.get("avatar", 0), "portrait": bot.get("portrait", "")})
+		while seats.size() < 4: seats.append({"name": "OPEN SEAT", "kind": "open", "ready": false, "you": false})
+	if not _may_edit_bots(): return seats
+	var index := 0
+	for seat in seats:
+		if seat.kind == "open": seat.act = "add"
+		elif seat.kind == "bot":
+			seat.act = "bot"
+			seat.bot = index
+			seat.deck = _bot_deck_name(match_preferences.bots[index])
+			index += 1
+	return seats
+
+func _may_edit_bots() -> bool:
+	return online and game == null and not parked and (net.is_idle() or net.is_hosting())
+
+func _bot_deck_name(bot: Dictionary) -> String:
+	var mode: String = bot.get("mode", "saved")
+	var id: String = bot.get("deckId", "")
+	match mode:
+		"generated": return "Random commander"
+		"randomSaved": return "Random deck of yours"
+		"randomPrecon": return "Random precon"
+		"saved":
+			if id.is_empty(): return "Same deck as you"
+	for deck in decks if mode == "saved" else bot_deck_catalog.get(mode, []):
+		if deck.id == id: return str(deck.name)
+	return "Precon" if mode == "precon" else ("Generated deck" if mode == "commander" else "Missing deck")
+
+func _seat_pressed(entry: Dictionary) -> void:
+	if busy or not _may_edit_bots() or is_instance_valid(bot_picker): return
+	var bots: Array = match_preferences.bots
+	if entry.get("act", "") == "add":
+		if _table_size() >= 4: return
+		var number := 1
+		while bots.any(func(bot): return bot.name == "Bot %d" % number): number += 1
+		bots.append(preload("res://scripts/app/MatchPreferences.gd").bot(number))
+	elif entry.get("act", "") == "bot":
+		var index := int(entry.bot)
+		# A second click can arrive before the list redraws.
+		if index >= bots.size() or bots[index].name != entry.name: return
+		bots.remove_at(index)
+	else: return
+	_bots_changed()
+
+func _bots_changed() -> void:
+	if preload("res://scripts/app/MatchPreferences.gd").save(match_preferences) != OK:
+		status_message = "Could not save your table. This change lasts until you quit."
+	net.configure(match_preferences)
+	_update_status()
+	_update_home_terminals()
+
+func _open_bot_decks(entry: Dictionary, portrait: Rect2) -> void:
+	if busy or not _may_edit_bots() or is_instance_valid(bot_picker) or (is_instance_valid(confirm) and confirm.visible): return
+	var index := int(entry.get("bot", -1))
+	if index < 0 or index >= match_preferences.bots.size(): return
+	var bot: Dictionary = match_preferences.bots[index]
+	bot_picker = preload("res://scripts/app/BotDeckPicker.gd").new()
+	bot_picker.bot = bot
+	bot_picker.decks = decks
+	bot_picker.catalog = bot_deck_catalog
+	bot_picker.unit = computer.ui_scale
+	var origin: Vector2 = computer.global_position
+	bot_picker.seat = Rect2(portrait.position - origin, portrait.size)
+	bot_picker.unit_rect = Rect2(computer.party_terminal.global_position - origin, computer.party_terminal.size)
+	bot_picker.z_index = 120
+	bot_picker.size = computer.size
+	bot_picker.chosen.connect(func(mode, id):
+		if bot not in match_preferences.bots or not _may_edit_bots(): return
+		bot.mode = mode
+		bot.deckId = id
+		_bots_changed())
+	computer.add_child(bot_picker)
+	if bot_deck_catalog.is_empty() and bot_catalog_request < 0: bot_catalog_request = _request("bot.decks")
+
+func _party_actions(friends: Array, seats: Array) -> Dictionary:
+	var actions := {}
+	var free: bool = online and game == null and not parked
+	var open: bool = net.is_idle() or (net.is_hosting() and seats.any(func(seat): return seat.kind == "open"))
+	for person in friends:
+		if person.kind != "friend": continue
+		if person.has("party") and not net.is_joined(): actions[person.name] = "join"
+		elif person.name in party_queue: actions[person.name] = "inviting"
+		elif person.get("invited", false): actions[person.name] = "invited"
+		elif free and open and person.activity not in ["Offline", "In a lobby", "In a game"]: actions[person.name] = "invite"
+	return actions
+
+func _party_action(friend: String, action: String) -> void:
+	if action == "decline":
+		social.send("decline", friend)
+		return
+	if busy or game != null or not online: return
+	if action == "invite":
+		if parked or net.is_joined() or net.role == "connecting" or friend in party_queue: return
+		if _table_size() >= 4:
+			net.error = "Your table is full. Remove a bot in Settings to make room."
+			_update_home_terminals()
+			return
+		party_queue.append(friend)
+		# Inviting from an empty table opens it first.
+		if net.is_idle(): net.host(match_preferences)
+		_sync_party()
+		_update_home_terminals()
+	elif action == "join":
+		var offer: Dictionary = social.friend(friend).get("party", {})
+		if offer.is_empty(): return
+		if parked or not net.is_idle():
+			net.error = "End your parked game before joining a party." if parked else "Leave your current party before joining another."
+			_update_home_terminals()
+			return
+		var route: Array = net.invite_route(str(offer.address), str(offer.get("lan", "")), IP.get_local_addresses())
+		_submit_home_join(route[0], route[1], false)
+		if not net.is_idle(): party_inviter = friend
+
+## Keeps invitations in step with the lobby: sent once it has an address, withdrawn when it closes.
+func _sync_party() -> void:
+	if net.is_hosting() and game == null:
+		var address: String = net.share_address()
+		if not address.is_empty():
+			for friend in party_queue: social.invite(friend, address, net.lan_address())
+			party_invited = party_invited or not party_queue.is_empty()
+			party_queue.clear()
+	elif party_invited:
+		party_invited = false
+		social.send("uninvite")
+	if net.is_joined() and not party_inviter.is_empty():
+		social.send("decline", party_inviter) # Used: the seat is taken.
+		party_inviter = ""
+	elif net.is_idle(): party_inviter = ""
+
+func _party_invitation(friend: String) -> void:
+	if not get_window().has_focus(): DisplayServer.window_request_attention()
+	if view != "editor" or game != null: return
+	# The Friends unit is hidden behind the editor, so say it there.
+	if is_instance_valid(invite_toast): invite_toast.queue_free()
+	invite_toast = Label.new()
+	invite_toast.text = "%s invited you to their party. Join from Friends on the home screen." % friend
+	invite_toast.theme = preload("res://scripts/ui/TerminalStyle.gd").theme()
+	invite_toast.add_theme_stylebox_override("normal", preload("res://scripts/ui/Palette.gd").box(Color("071519"), preload("res://scripts/ui/TerminalStyle.gd").ACCENT, 4, 12))
+	invite_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	invite_toast.z_index = 200
+	add_child(invite_toast)
+	invite_toast.reset_size()
+	invite_toast.position = Vector2((get_viewport().get_visible_rect().size.x - invite_toast.size.x) / 2, 18)
+	var fade := invite_toast.create_tween()
+	fade.tween_interval(7.0)
+	fade.tween_property(invite_toast, "modulate:a", 0.0, 0.4)
+	fade.tween_callback(invite_toast.queue_free)
 
 func _home_host() -> void:
 	if busy or parked or game != null or not online: return
@@ -432,7 +611,7 @@ func _home_join() -> void:
 	var terminal = computer.party_terminal
 	terminal.set_join_open(not terminal.join_open)
 
-func _submit_home_join(endpoint: String) -> void:
+func _submit_home_join(endpoint: String, fallback := "", typed := true) -> void:
 	if busy or parked or game != null or not online or not net.is_idle(): return
 	if not selected_deck.get("legal", false):
 		net.error = "Select a legal Commander deck before joining."
@@ -442,8 +621,8 @@ func _submit_home_join(endpoint: String) -> void:
 		net.error = "Enter the host’s address."
 		_update_home_terminals()
 		return
-	net.join(endpoint, match_preferences.human, selected_id)
-	if not net.is_idle():
+	net.join(endpoint, match_preferences.human, selected_id, fallback)
+	if typed and not net.is_idle():
 		preload("res://scripts/app/MatchPreferences.gd").save_last_server(endpoint)
 
 func _open_home_friends() -> void:
@@ -631,6 +810,8 @@ func _table_size() -> int:
 
 func _net_changed() -> void:
 	if status_message == net.REJOIN_NOTICE and not net.rejoining(): status_message = ""
+	if net.is_idle(): party_queue.clear() # Hosting failed or stopped.
+	_sync_party()
 	_update_status()
 	_render_deck()
 	if net.all_ready(): _launch_ready_online_match.call_deferred()
@@ -730,6 +911,10 @@ func _launch_game(press_key := true, resume_disk := "") -> void:
 			return
 		if not net.is_hosting(): match_preferences.bots.append(preload("res://scripts/app/MatchPreferences.gd").bot(1))
 	online_table = net.is_hosting() and not net.players().is_empty()
+	party_queue.clear()
+	if party_invited:
+		party_invited = false
+		social.send("uninvite")
 	busy = true
 	computer.phase = "play_press"
 	computer.shelf.enabled = false
@@ -762,6 +947,13 @@ func _response(id: int, operation: String, result: Dictionary) -> void:
 	if operation.begins_with("match.") and expected != launch_key: return
 	match operation:
 		"match.disk": _choose_disk(result)
+		"bot.decks":
+			if id != bot_catalog_request: return
+			bot_catalog_request = -1
+			# Settings shares this dictionary.
+			for source in ["precon", "commander"]: bot_deck_catalog[source] = result.get(source, [])
+			if is_instance_valid(bot_picker): bot_picker.set_catalog(bot_deck_catalog)
+			_update_home_terminals()
 		"list":
 			decks = result.decks
 			if not startup_done:
@@ -794,6 +986,10 @@ func _failed(id: int, message: String) -> void:
 	match_keys.erase(id)
 	if operation.begins_with("match.") and expected != launch_key: return
 	if operation == "match.artworkSeen": return
+	if operation == "bot.decks":
+		bot_catalog_request = -1
+		if is_instance_valid(bot_picker): bot_picker.set_catalog({}, "Could not load Forge's decks. Close this and try again.")
+		return
 	if operation == "match.disk":
 		disk_lookup = false
 		net.set_ready(false)

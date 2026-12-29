@@ -1,9 +1,15 @@
 extends Node
 ## Optional social connection, independent of the library and live match sockets.
 signal changed
+## A party button on a friend's row: "invite", "join" or "decline". Application owns the lobby.
+signal party_pressed(friend: String, action: String)
+## A friend's invitation just arrived.
+signal invited_by(friend: String)
 var server := ""
 var me: Dictionary = {}
 var people: Array = []
+## Friend name -> the party button their row offers, set by Application from the lobby's state.
+var party_actions: Dictionary = {}
 var status := "Offline"
 var activity := "Menu"
 var connecting := false
@@ -74,6 +80,22 @@ func send(op: String, target := "", avatar := 0) -> void:
 	status = "Connected"
 	socket.send_text(JSON.stringify({"op":op, "target":target, "avatar":avatar}))
 
+## Offers a seat at this host's lobby. Only that friend receives the address.
+func invite(target: String, address: String, lan: String) -> void:
+	if me.is_empty() or socket == null or socket.get_ready_state() != WebSocketPeer.STATE_OPEN: return
+	status = "Connected"
+	socket.send_text(JSON.stringify({"op":"invite", "target":target, "address":address, "lan":lan}))
+
+func set_party_actions(value: Dictionary) -> void:
+	if value == party_actions: return
+	party_actions = value
+	changed.emit()
+
+func friend(name_value: String) -> Dictionary:
+	for person in people:
+		if person.name == name_value and person.kind == "friend": return person
+	return {}
+
 func logout() -> void:
 	token = ""
 	retry_at = 0
@@ -129,16 +151,20 @@ func _message(packet: Dictionary) -> void:
 			status = "Connected"
 			_store()
 		"state":
+			var known := people.filter(func(person): return person.has("party")).map(func(person): return person.name)
 			me = packet.me
 			people = packet.people
 			connecting = false
 			changed.emit()
+			for person in people:
+				if person.has("party") and person.name not in known: invited_by.emit(person.name)
 		"expired", "signed_out":
 			token = ""
 			_store()
 			_lost("Signed out" if packet.type == "signed_out" else "Session expired. Sign in again.")
 		"error":
 			status = str(packet.message)
+			if status == "Unknown request.": status = "The friends server needs an update before it can send invites."
 			if connecting: _lost(status)
 			else: changed.emit()
 

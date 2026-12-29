@@ -30,7 +30,11 @@ func check(value: bool, message: String) -> bool:
 	return value
 
 func until(condition: Callable, message: String) -> bool:
+	var remind := Time.get_ticks_msec() + 30000
 	while Time.get_ticks_msec() < deadline:
+		if Time.get_ticks_msec() > remind:
+			remind += 60000
+			print("STILL WAITING: ", message, "  [lobby: ", app.net.role, " ", app.net.error, "]")
 		await app.get_tree().create_timer(0.1).timeout
 		if condition.call(): return true
 	return check(false, "Timed out: " + message)
@@ -541,8 +545,8 @@ func settings_check() -> bool:
 	settings.names[0].text_changed.emit(settings.names[0].text)
 	settings.names[1].text = "Green machine"
 	settings.names[1].text_changed.emit(settings.names[1].text)
-	settings.deck_choices[0].select(4)
-	settings.deck_choices[0].item_selected.emit(4)
+	settings.deck_choices[0].select(5)
+	settings.deck_choices[0].item_selected.emit(5)
 	settings.deck_choices[1].select(1)
 	settings.deck_choices[1].item_selected.emit(1)
 	if not check(settings.value.bots[0].deckId == app.decks[1].id and settings.value.bots[1].mode == "generated", "Bots can choose saved decks or Forge-generated random decks"): return false
@@ -771,6 +775,122 @@ func _silent_tree(node: Node) -> bool:
 
 ## The whole joining path through the real application: a second lobby client hosts on the same library
 ## service, this app joins over the online port, and the host's start runs the normal disk insertion.
+## Empty seats add bots, a click removes one, a right-click opens its decks.
+func bot_seat_check(left: Control) -> bool:
+	var original: Dictionary = app.match_preferences.duplicate(true)
+	app.match_preferences.bots = []
+	app._update_home_terminals()
+	var bay := func(index: int) -> Control: return left.rows.get_child(index)
+	await app.get_tree().create_timer(0.35).timeout # The rebuilt seats need a layout pass.
+	await click_control(bay.call(1))
+	if not await until(func(): return app.match_preferences.bots.size() == 1, "A plus adds a bot"): return false
+	await app.get_tree().create_timer(0.35).timeout
+	await click_control(bay.call(2))
+	if not await until(func(): return app.match_preferences.bots.size() == 2, "The next plus adds another"): return false
+	await app.get_tree().create_timer(0.35).timeout
+	var names: Array = app.match_preferences.bots.map(func(bot): return bot.name)
+	if not check(names == ["Bot 1", "Bot 2"], "Added bots get their own names"): return false
+	await capture("app-bot-seats")
+	await right_click(bay.call(1))
+	await app.get_tree().create_timer(0.7).timeout
+	var picker: Control = app.bot_picker
+	if not check(is_instance_valid(picker) and is_zero_approx(picker.list.scroll) and picker.list.entries[1].name == "Same deck as you" and picker.list.cursor == 1, "The list opens on the deck in use"): return false
+	picker._set_unfold(0.4)
+	await capture("app-bot-decks-unfolding")
+	picker._set_unfold(1.0)
+	if not check(is_instance_valid(picker) and Rect2(Vector2.ZERO, app.size).encloses(picker.open_rect) and picker.search.has_focus(), "A right-click opens the bot's decks on screen"): return false
+	await capture("app-bot-decks")
+	picker.show_tab("precon")
+	if not await until(func(): return picker.list.entries.size() > 50, "Forge's precons load into the picker"): return false
+	await app.get_tree().create_timer(0.6).timeout
+	await capture("app-bot-decks-precons")
+	if not check(picker.list.entries[0].mode == "randomPrecon", "Precons start with a random one"): return false
+	picker.search.text = "elven"
+	picker.search.text_changed.emit("elven")
+	await app.get_tree().create_timer(0.6).timeout
+	await capture("app-bot-decks-search")
+	var wanted: Dictionary = picker.list.entries[0]
+	await press_key(KEY_ENTER)
+	if not await until(func(): return not is_instance_valid(app.bot_picker), "Choosing a deck folds the picker away"): return false
+	var bot: Dictionary = app.match_preferences.bots[0]
+	if not check(bot.mode == "precon" and bot.deckId == wanted.id and bay.call(1).tooltip_text.contains(wanted.name), "The chosen deck belongs to that bot"): return false
+	await app.get_tree().create_timer(0.35).timeout
+	if not check(preload("res://scripts/app/MatchPreferences.gd").read().bots[0].deckId == wanted.id, "The bot's deck is saved"): return false
+	await right_click(bay.call(2))
+	await app.get_tree().create_timer(0.5).timeout
+	await press_key(KEY_ESCAPE)
+	if not await until(func(): return not is_instance_valid(app.bot_picker), "Escape closes the decks"): return false
+	await click_control(bay.call(1))
+	if not await until(func(): return app.match_preferences.bots.size() == 1 and app.match_preferences.bots[0].name == "Bot 2", "A click removes that bot"): return false
+	app.match_preferences = original
+	app._bots_changed()
+	return true
+
+func right_click(control: Control) -> void:
+	var point := control.get_global_transform() * (control.size * 0.5)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_RIGHT
+		event.pressed = down
+		event.position = point
+		event.global_position = point
+		app.get_viewport().push_input(event, true)
+		await app.get_tree().process_frame
+
+## The party buttons on the friends list, against a stand-in lobby (no router or friends server).
+func party_invite_check(right: Control) -> bool:
+	var social = app.social
+	var net = app.net
+	var press := func(text: String) -> bool:
+		for node in right.rows.find_children("*", "Button", true, false):
+			if node.text == text and not node.disabled:
+				await click_control(node)
+				return true
+		return false
+	social.status = "Connected"
+	social.me = {"name": "Host", "avatar": 5}
+	social.people = [
+		{"name":"Maya", "kind":"friend", "avatar":2, "activity":"Menu", "last_seen":0},
+		{"name":"Rune", "kind":"friend", "avatar":3, "activity":"In a game", "last_seen":0}]
+	net.role = "hosting"
+	net.host_status = {"findingPublic": true, "lan": "192.168.1.4", "port": 36743}
+	net.changed.emit()
+	if not check(social.party_actions == {"Maya": "invite"}, "Only a friend who can join offers Invite"): return false
+	await app.get_tree().create_timer(0.4).timeout
+	await capture("app-party-invite")
+	if not check(await press.call("Invite"), "Invite is clickable on the friend's row"): return false
+	await app.get_tree().process_frame
+	await app.get_tree().process_frame
+	if not check(app.party_queue == ["Maya"] and social.party_actions.Maya == "inviting", "An invitation waits for the lobby's address"): return false
+	net.host_status["public"] = "203.0.113.5"
+	net.changed.emit()
+	if not check(app.party_queue.is_empty() and app.party_invited, "The invitation goes out once the address is known"): return false
+	social.people[0].invited = true
+	social.changed.emit()
+	if not check(social.party_actions.Maya == "invited", "The row shows the pending invitation"): return false
+	net._become_idle("")
+	if not check(not app.party_invited, "Closing the lobby withdraws invitations"): return false
+	social.people[0].erase("invited")
+	social.people[1].activity = "Hosting"
+	social.people[1].party = {"address": "127.0.0.1:9", "lan": ""}
+	social.changed.emit()
+	await app.get_tree().create_timer(0.4).timeout
+	await capture("app-party-invitation")
+	if not check(right.rows.get_child(0).get_node("Text/Activity").text == "Party invite", "An invitation is listed first"): return false
+	await click_control(app.home_friends_button)
+	await app.get_tree().create_timer(0.7).timeout
+	await capture("app-party-invitation-manage")
+	await click_control(app.home_friends_button)
+	await app.get_tree().create_timer(0.5).timeout
+	if not check(await press.call("Join"), "Join is clickable on the friend's row"): return false
+	if not await until(func(): return net.address == "127.0.0.1:9" and not net.is_idle(), "Join connects to the invitation's address"): return false
+	net.leave()
+	social.me = {}
+	social.people = []
+	social.status = "Offline"
+	social.changed.emit()
+	return true
+
 func online_join_check() -> bool:
 	deadline += 240000
 	var hosting: Node = preload("res://scripts/app/OnlineSession.gd").new()
@@ -881,6 +1001,9 @@ func online_join_check() -> bool:
 	# the other player's final PLAY arrives, without a second host click.
 	var original_preferences: Dictionary = app.match_preferences.duplicate(true)
 	app.match_preferences = {"human": original_preferences.human, "bots": []}
+	# The first table's lobby reopened when its match ended; close it before hosting again.
+	hosting.stop_hosting()
+	if not await until(func(): return hosting.is_idle(), "the first host closes its reopened lobby"): return false
 	app.net.host(app.match_preferences, false)
 	if not await until(func(): return app.net.is_hosting(), "this application hosts"): return false
 	var remote_start := {}
@@ -931,6 +1054,9 @@ func online_join_check() -> bool:
 	app.confirm.confirmed.emit()
 	if not await until(func(): return app.game == null and not app.busy and not app.ending_session, "the application host ends its test match"): return false
 	remote_seat.close()
+	# Its lobby reopened for the next game; the solo checks below need it closed.
+	app.net.stop_hosting()
+	if not await until(func(): return app.net.is_idle(), "the application host closes its lobby"): return false
 	app.match_preferences = original_preferences
 	hosting.queue_free()
 	return true
@@ -1149,6 +1275,8 @@ func run(root: Control) -> void:
 		await app.get_tree().create_timer(0.18).timeout
 		if not check(app.computer.world.ready_led_level > 0.0 and left.sweep < 1.0 and right.sweep < 1.0, "Ready and presence changes pulse the terminal edge and the PLAY indicator"): return
 		await capture("app-home-terminals-night")
+		if not await party_invite_check(right): return
+		if not await bot_seat_check(left): return
 		app.computer.set_dark_mode(old_darkness, false, false)
 		print("PASS: computer menu preview (native materials, two window sizes, carousel clicks, swipe, depth and wrapping)")
 		app.get_tree().quit()

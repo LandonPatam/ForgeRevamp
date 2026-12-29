@@ -36,10 +36,11 @@ final class MatchSetup {
         if (remotePlayers == 0) BridgeProtocol.require(bots != null && bots.size() >= 1 && bots.size() <= 3, "Choose one to three bots");
         else BridgeProtocol.require(bots != null && bots.size() + remotePlayers <= 3, "A table holds at most four players");
         JsonArray prepared = new JsonArray();
+        var used = new java.util.HashSet<>(java.util.List.of(humanDeck));
         for (JsonElement value : bots) {
             JsonObject bot = profile(value.getAsJsonObject());
             String mode = DeckLibrary.string(value.getAsJsonObject(), "mode", "saved");
-            BridgeProtocol.require(java.util.Set.of("saved", "generated", "precon", "commander", "randomPrecon").contains(mode), "Choose an available bot deck source");
+            BridgeProtocol.require(java.util.Set.of("saved", "generated", "precon", "commander", "randomPrecon", "randomSaved").contains(mode), "Choose an available bot deck source");
             if (mode.equals("randomPrecon")) {
                 // Resolve to a concrete precon now so the match child sees an ordinary precon bot.
                 mode = "precon";
@@ -48,12 +49,16 @@ final class MatchSetup {
                 prepared.add(bot);
                 continue;
             }
+            String id = DeckLibrary.string(value.getAsJsonObject(), "deckId", "");
+            if (mode.equals("randomSaved")) {
+                mode = "saved";
+                id = library.randomSaved(used);
+            }
             bot.addProperty("mode", mode);
             if (mode.equals("saved")) {
-                String id = DeckLibrary.string(value.getAsJsonObject(), "deckId", "");
+                used.add(id.isEmpty() ? humanDeck : id);
                 bot.addProperty("deckFile", library.playableDeck(id.isEmpty() ? humanDeck : id).toString());
             } else if (mode.equals("precon") || mode.equals("commander")) {
-                String id = DeckLibrary.string(value.getAsJsonObject(), "deckId", "");
                 BridgeProtocol.require(!id.isBlank(), "Choose a deck from the Forge list");
                 library.botDecks().validate(mode, id);
                 bot.addProperty("deckId", id);

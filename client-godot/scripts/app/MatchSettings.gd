@@ -338,6 +338,8 @@ func _player(profile: Dictionary, index: int) -> void:
 		choice.set_item_metadata(1, {"mode": "generated", "deckId": ""})
 		choice.add_item("Random — Forge Commander precon")
 		choice.set_item_metadata(2, {"mode": "randomPrecon", "deckId": ""})
+		choice.add_item("Random — one of your decks")
+		choice.set_item_metadata(3, {"mode": "randomSaved", "deckId": ""})
 		for deck in decks:
 			# Bundled precons are offered through the searchable "Commander precons" picker below.
 			if deck.get("source", "custom") == "precon": continue

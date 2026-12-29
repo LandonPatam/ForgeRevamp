@@ -62,6 +62,9 @@ func _icon(row: Control) -> TextureRect:
 	var icon := TextureRect.new()
 	icon.custom_minimum_size = Vector2.ONE * (28 if docked else 46) * ui_scale
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	# Rows are taller than the portrait: stay square instead of filling the height.
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(icon)
 	return icon
 
@@ -197,7 +200,9 @@ func _row(person: Dictionary) -> void:
 		var minutes := maxi(0, int((Time.get_unix_time_from_system() - int(person.last_seen)) / 60))
 		detail += "  ·  %d min ago" % minutes if minutes < 60 else "  ·  %d h ago" % int(minutes / 60)
 	match person.kind:
-		"friend": _button(actions, "Remove", social.send.bind("remove", person.name))
+		"friend":
+			if docked: _party_buttons(actions, person)
+			_button(actions, "Remove", social.send.bind("remove", person.name))
 		"incoming":
 			detail = "Friend request"
 			_button(actions, "Accept", social.send.bind("accept", person.name), true)
@@ -208,9 +213,24 @@ func _row(person: Dictionary) -> void:
 		"blocked":
 			detail = "Blocked"
 			_button(actions, "Unblock", social.send.bind("unblock", person.name))
+	if person.has("party"): detail = "Invited you to their party"
 	if person.kind in ["friend", "incoming"]: _button(actions, "Block", social.send.bind("block", person.name))
 	var live: bool = person.kind == "friend" and person.activity != "Offline"
 	_label(lines, detail, 14).add_theme_color_override("font_color", Color("7ee9a8") if live else T.MUTED)
+
+## Home only: settings has its own lobby controls and may hold unsaved table changes.
+func _party_buttons(actions: Control, person: Dictionary) -> void:
+	var action := str(social.party_actions.get(person.name, ""))
+	match action:
+		"join":
+			_button(actions, "Join party", _party.bind(person.name, "join"), true)
+			_button(actions, "Decline", _party.bind(person.name, "decline"))
+		"invite": _button(actions, "Invite", _party.bind(person.name, "invite"), true)
+		"invited", "inviting": _button(actions, action.capitalize(), func(): pass).disabled = true
+
+func _party(friend: String, action: String) -> void:
+	# The press rebuilds this list; let the button finish first.
+	social.party_pressed.emit.call_deferred(friend, action)
 
 func _refresh() -> void:
 	note.text = social.status
