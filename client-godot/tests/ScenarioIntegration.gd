@@ -275,7 +275,7 @@ func panther_claws() -> bool:
 			var commander := find_card("T'Challa, the Black Panther", "Battlefield")
 			var claws := find_card("Hammer of Nazahn", "Battlefield")
 			await capture("attached")
-			return check(counter(commander, "P1P1") == 2 and int(commander.power) == 6 and int(claws.get("attachedTo", -1)) == int(commander.id) and decisions == 1, "Claws must attach to T'Challa after his real two-counter cast trigger and one optional-use decision")
+			return check(counter(commander, "P1P1") == 2 and int(commander.power) == 6 and int(claws.get("attachedTo", -1)) == int(commander.id) and decisions == 0, "Claws must attach to T'Challa after his real two-counter cast trigger; confirming the target already said yes, so Forge's own yes/no stays hidden: %d asked" % decisions)
 		if not await step(): return false
 	return check(false, "Claws never finished attaching to T'Challa: " + str(ui.snapshot.prompt))
 
