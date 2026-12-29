@@ -12,8 +12,6 @@ import forge.game.zone.ZoneType;
 import forge.gui.GuiBase;
 import forge.model.FModel;
 import forge.player.LobbyPlayerHuman;
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -40,6 +38,7 @@ public final class SaveDiskCheck {
             p2hand=Wrath of God
             p2library=Sol Ring;Plains;Serra Angel
             p2exile=Swords to Plowshares
+            p2graveyard=Lim-D\u00fbl the Necromancer
             """;
 
     private static Game fresh() {
@@ -82,7 +81,7 @@ public final class SaveDiskCheck {
         var gson = new Gson();
         if (writing) {
             var state = new GameState();
-            state.parse(new ByteArrayInputStream(POSITION.getBytes(StandardCharsets.UTF_8)));
+            state.parse(POSITION.lines().toList());
             state.applyToGame(game);
             game.getStack().unfreezeStack();
             game.getPhaseHandler().setPriority(players.get(0));
@@ -117,6 +116,8 @@ public final class SaveDiskCheck {
         expectZone(game, 2, ZoneType.Hand, "Wrath of God");
         expectZone(game, 1, ZoneType.Graveyard, "Goblin Guide");
         expectZone(game, 2, ZoneType.Exile, "Swords to Plowshares");
+        // Accented names survive whatever charset the platform defaults to.
+        expectZone(game, 2, ZoneType.Graveyard, "Lim-D\u00fbl the Necromancer");
         var field = players.get(0).getCardsIn(ZoneType.Battlefield);
         if (field.get(2).getEntityAttachedTo() != field.get(1) || field.get(3).getEntityAttachedTo() != field.get(1)
                 || field.get(1).getNetPower() != 7 || field.get(1).getNetToughness() != 5)

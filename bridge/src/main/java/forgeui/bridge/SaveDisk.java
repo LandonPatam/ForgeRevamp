@@ -2,8 +2,6 @@ package forgeui.bridge;
 
 import forge.game.Game;
 import forge.game.GameState;
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -69,7 +67,9 @@ record SaveDisk(int version, List<String> seats, String board, List<Commander> c
         if (version != 1 || !names(game).equals(seats) || commanders.size() != seats.size())
             throw new IllegalArgumentException("Incompatible save or seat order");
         var state = new GameState();
-        state.parse(new ByteArrayInputStream(board.getBytes(StandardCharsets.UTF_8)));
+        // Text, not bytes: Forge decodes streams with the platform charset, which on Windows
+        // garbles accented names ("Hapless Attach\u00e9") and silently drops the card.
+        state.parse(board.lines().toList());
         state.applyToGame(game);
         var players = game.getPlayers();
         for (int i = 0; i < players.size(); i++) {
