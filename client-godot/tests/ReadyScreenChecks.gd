@@ -92,6 +92,18 @@ func run(ui: Control, directory: String = "") -> void:
 	app._disk_state({"canSaveDisk":true, "connectionReady":true})
 	assert(app.save_prompt == null and app.save_button.visible and not app.save_button.disabled)
 	table.queue_free()
+	# Opened while the table is still behind the CRT, its fade must not become its resting opacity.
+	ui.set_transition_preview(true)
+	var early: Control = preload("res://scripts/app/GameConfirm.gd").new()
+	ui.add_child(early)
+	early.popup_centered()
+	for index in range(3):
+		await ui.get_tree().process_frame
+		ui._sync_transition_preview()
+	await ui.get_tree().create_timer(0.3).timeout
+	ui.set_transition_preview(false)
+	assert(is_equal_approx(early.modulate.a, 1.0), "A prompt opened during the reveal ends fully solid, not at %.2f" % early.modulate.a)
+	early.queue_free()
 	app.free()
 	var settings := preload("res://scripts/app/MatchSettings.gd").new()
 	settings.value = preload("res://scripts/app/MatchPreferences.gd").defaults()

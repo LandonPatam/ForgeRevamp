@@ -10,6 +10,8 @@ var cancel_button_text := "Keep playing"
 var show_cancel := true
 var allow_escape := true
 var save_info: Dictionary = {}
+var shade: ColorRect
+var center: CenterContainer
 var heading: Label
 var message: Label
 var ok: Button
@@ -18,11 +20,11 @@ var cancel: Button
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	z_index = 500
-	var shade := ColorRect.new()
+	shade = ColorRect.new()
 	shade.color = Color(0.015, 0.025, 0.03, 0.84)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(shade)
-	var center := CenterContainer.new()
+	center = CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 	var panel := PanelContainer.new()
@@ -96,8 +98,12 @@ func popup_centered() -> void:
 	cancel.text = cancel_button_text
 	cancel.visible = show_cancel
 	show()
-	modulate.a = 0.0
-	create_tween().tween_property(self, "modulate:a", 1.0, 0.15)
+	# Fade the contents, not this root: the table's own reveal fades (and restores) its overlays'
+	# opacity, and would keep a half-faded root as the prompt's normal look.
+	var fade := create_tween().set_parallel()
+	for part in [shade, center]:
+		part.modulate.a = 0.0
+		fade.tween_property(part, "modulate:a", 1.0, 0.15)
 	(cancel if show_cancel else ok).grab_focus()
 
 func _unhandled_key_input(event: InputEvent) -> void:
