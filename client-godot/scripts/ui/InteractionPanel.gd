@@ -172,7 +172,7 @@ func present(value: Dictionary, blocked: bool, board_cards: Dictionary = {}, ava
 		var players: Array = []
 		for entity in target_prompt.get("entities", []):
 			if entity.get("kind", "") == "player": players.append({"seat": int(entity.get("id", -1)), "name": str(entity.get("name", "Player"))})
-		callout.present_targets(str(target_prompt.sourceCard.get("name", "Card")), _target_question(target_prompt), players, target_staged, int(target_prompt.get("selMin", 1)), int(target_prompt.get("selMax", 1)), target_ready, target_prompt.get("cancelEnabled", false))
+		callout.present_targets(str(target_prompt.sourceCard.get("name", "Card")), _target_question(target_prompt), players, target_staged, int(target_prompt.get("selMin", 1)), int(target_prompt.get("selMax", 1)), target_ready, target_prompt.get("cancelEnabled", false), target_prompt.get("declinable", false))
 		_place_callout()
 		queue_redraw()
 		return
@@ -381,7 +381,6 @@ static func _target_question(prompt: Dictionary) -> String:
 	var instruction: String = ids.sub(str(lines.back()), "", true)
 	return effect if lines.size() == 1 else effect + "\n" + instruction
 
-## "Use Duelist's Heritage?" worded from the trigger's own "you may …" clause.
 ## Main's staged picks changed: redraw the box and its lines.
 func set_target_staged(value: Array) -> void:
 	target_staged = value.duplicate(true)

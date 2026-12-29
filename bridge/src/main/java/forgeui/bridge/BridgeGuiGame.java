@@ -126,7 +126,28 @@ final class BridgeGuiGame extends AbstractGuiGame {
     }
 
     boolean hasCurrentPrompt(forge.gamemodes.match.input.Input input) {
-        synchronized (prompt) { return input != null && input == currentInput() && input == promptInput; }
+        synchronized (prompt) { return input != null && input != answeredInput && input == currentInput() && input == promptInput; }
+    }
+
+    /** Yes/no answers given early, together with a "you may" trigger's target. */
+    final OptionalTargets optionalTargets = new OptionalTargets();
+    /** A confirmation being answered from such an early answer; the seat is never shown it. */
+    private volatile forge.gamemodes.match.input.Input answeredInput;
+
+    private void answerOptionalTrigger() {
+        var input = currentInput();
+        Boolean use = optionalTargets.take(input);
+        if (use == null) return;
+        answeredInput = input;
+        // Let Forge finish showing the input before it is answered.
+        forge.gui.GuiBase.getInterface().invokeInEdtLater(() -> {
+            if (currentInput() == input) {
+                if (use) getGameController().selectButtonOk();
+                else getGameController().selectButtonCancel();
+            }
+            if (currentInput() == input) answeredInput = null; // Not accepted: ask the player after all.
+            listener.stateChanged();
+        });
     }
     volatile boolean finished;
     volatile boolean openingHandComplete;
@@ -1329,6 +1350,7 @@ final class BridgeGuiGame extends AbstractGuiGame {
     @Override
     public void updateButtons(PlayerView owner, String label1, String label2, boolean enable1, boolean enable2, boolean focus1) {
         setButtons(label1, label2, enable1, enable2);
+        answerOptionalTrigger();
         listener.stateChanged();
     }
 

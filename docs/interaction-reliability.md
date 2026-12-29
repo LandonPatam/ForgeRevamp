@@ -84,9 +84,9 @@ that the engine waits at the decision when the player needs to see it.
 - **Preordain with two cards left.** Sending both to the bottom preserves the
   requested order and reports two bottom placements. Forge receives the ends
   explicitly through the library-ends patch.
-- **Duelist's Heritage.** Both branches put the chosen attacking creature on
-  Forge's stack as Heritage's target. The resolution tether names it. Only the
-  Yes branch gives it double strike. A separate replacement check gives two
+- **Duelist's Heritage.** Don't use works before any pick and nothing gains double
+  strike. Confirming a target puts that exact creature on Forge's stack and gives it
+  double strike. Neither branch shows Forge's later yes/no. A separate replacement check gives two
   targeting inputs the same source and choices and verifies the old pick is
   discarded before sending.
 - **Mode choices.** Concord with the Kami resolves Spirit plus draw and Spirit

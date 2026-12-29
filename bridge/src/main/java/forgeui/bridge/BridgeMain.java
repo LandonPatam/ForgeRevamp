@@ -1033,7 +1033,7 @@ public final class BridgeMain {
     private void dispatchAction(Seat seat, Channel channel, String requestId, JsonObject msg) {
         BridgeGuiGame gui = seat.gui; // This seat's own controller and permissions, never the host's.
         String action = BridgeProtocol.string(msg, "action");
-        BridgeProtocol.require(List.of("ok", "cancel", "card", "equip", "player", "attack", "undeclare", "phase_stop", "hold_phase", "stack", "mana", "undo", "undo_card", "undo_tap", "draw_ack", "concede", "pass_turn").contains(action), "Unknown action");
+        BridgeProtocol.require(List.of("ok", "cancel", "card", "equip", "player", "attack", "undeclare", "phase_stop", "hold_phase", "stack", "mana", "undo", "undo_card", "undo_tap", "draw_ack", "concede", "pass_turn", "decline_trigger").contains(action), "Unknown action");
         int id = msg.has("id") ? BridgeProtocol.integer(msg.get("id")) : -1;
         int target = List.of("attack", "equip").contains(action) ? BridgeProtocol.integer(msg.get("target")) : -1;
         long expectedRevision = BridgeProtocol.revision(msg.get("revision"));
@@ -1113,6 +1113,12 @@ public final class BridgeMain {
                     BridgeProtocol.require(gui.prompt.get(action.equals("ok") ? "okEnabled" : "cancelEnabled").getAsBoolean(), "Button is disabled");
                 }
             }
+            boolean useTrigger = msg.has("useTrigger") && msg.get("useTrigger").getAsBoolean();
+            forge.game.spellability.SpellAbility optional = null;
+            if (action.equals("decline_trigger") || (useTrigger && (action.equals("card") || action.equals("player")))) {
+                optional = c instanceof PlayerControllerHuman human ? OptionalTargets.declinable(gui.currentInput(), human) : null;
+                BridgeProtocol.require(optional != null, "There is no optional trigger to answer now");
+            }
             // Consume this revision so two queued clicks cannot both use the same input state.
             if (!seat.revision.compareAndSet(expectedRevision, expectedRevision + 1)) {
                 reply(seat, channel, "error", requestId, "stale_state", "State changed before the action could run");
@@ -1128,7 +1134,16 @@ public final class BridgeMain {
                     && clicked.getCurrentState().isLand()
                     && clicked.getController() != null && clicked.getController().equals(gui.getCurrentPlayer())) gui.noteLandPlay(clicked);
             if (clicked != null && clicked.getController() != null && clicked.getController().equals(gui.getCurrentPlayer())) gui.noteSpellAttempt(clicked);
-            switch (action) {
+            // Recorded before the target reaches Forge: accepting it already moves the game on.
+            if (optional != null) gui.optionalTargets.answer(optional, useTrigger);
+            try { switch (action) {
+                case "decline_trigger" -> {
+                    CardView quiet = OptionalTargets.quietTarget((PlayerControllerHuman)c, gui.getSelection().cards());
+                    PlayerView player = quiet == null ? OptionalTargets.anyPlayer(gui.getSelection().targets()) : null;
+                    BridgeProtocol.require(quiet != null || player != null, "Forge offers no target for that trigger");
+                    if (quiet == null) c.selectPlayer(player, CLICK);
+                    else BridgeProtocol.require(c.selectCard(quiet, null, CLICK), "Forge could not skip that trigger");
+                }
                 case "ok" -> c.selectButtonOk();
                 case "pass_turn" -> {
                     // Forge's own End Turn yield: required declarations, targets and
@@ -1172,6 +1187,9 @@ public final class BridgeMain {
                 case "undo_tap" -> BridgeProtocol.require(gui.undoManaTap(current.cards().get(id)), "Forge cannot undo that mana tap now");
                 case "draw_ack" -> gui.pendingDraws.remove(id);
                 case "concede" -> c.concede();
+            } } catch (RuntimeException e) {
+                if (optional != null) gui.optionalTargets.forget(optional);
+                throw e;
             }
             reply(seat, channel, "ack", requestId, "dispatched", "Action sent to Forge; await authoritative state");
           } catch (IllegalArgumentException e) {

@@ -702,7 +702,7 @@ func _build_shell() -> void:
 	interaction_panel.card_chosen.connect(func(card_id): _intent("card", {"id": card_id}))
 	interaction_panel.target_player_clicked.connect(func(seat): _stage_target("player", seat))
 	interaction_panel.targets_confirmed.connect(_commit_targets)
-	interaction_panel.targets_cancelled.connect(func(): _intent("cancel"))
+	interaction_panel.targets_cancelled.connect(func(): _intent("decline_trigger" if snapshot.prompt.get("declinable", false) else "cancel"))
 	interaction_panel.resolve_requested.connect(func(id):
 		if int(incoming_effect.active.get("stackId", -1)) == id: incoming_effect.dismiss()
 		else: adapter.acknowledge_effect(id))
@@ -3287,8 +3287,10 @@ func _advance_targets() -> void:
 	if not target_queue.is_empty():
 		target_awaiting = target_queue.pop_front()
 		_note_commit_send()
-		if target_awaiting.kind == "card": _intent("card", {"id": int(target_awaiting.id)})
-		else: _intent("player", {"id": int(target_awaiting.id)})
+		var pick := {"id": int(target_awaiting.id)}
+		# Confirming a "you may" trigger's target also says yes to it; Forge's later question is answered.
+		if prompt.get("declinable", false): pick.useTrigger = true
+		_intent("card" if target_awaiting.kind == "card" else "player", pick)
 	elif prompt.get("okEnabled", false):
 		_note_commit_send()
 		_intent("ok")

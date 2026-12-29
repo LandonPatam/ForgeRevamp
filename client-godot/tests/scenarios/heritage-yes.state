@@ -1,4 +1,4 @@
-# Attack with the Bears and the Wurm. Target the Wurm with Duelist's Heritage, then say Yes on resolution to give it double strike.
+# Attack with the Bears and the Wurm. Target the Wurm with Duelist's Heritage and confirm: it gains double strike with no second question.
 activeplayer=p0
 activephase=MAIN1
 turn=5

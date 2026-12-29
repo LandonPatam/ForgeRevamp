@@ -278,6 +278,10 @@ final class GameStateJson {
                 prompt.addProperty("cardId", host.getId());
             }
         }
+        if (currentPrompt && gui.getGameController() instanceof PlayerControllerHuman chooser
+                && OptionalTargets.declinable(input, chooser) != null) {
+            prompt.addProperty("declinable", true); // The seat may say no here instead of on resolution.
+        }
         if (prompt.has("cardId")) {
             CardView source = cards.get(prompt.get("cardId").getAsInt());
             if (source != null) prompt.add("sourceCard", describeCard(source, gui.mayView(source)));

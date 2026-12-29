@@ -2127,9 +2127,8 @@ func maze() -> bool:
 	var jace: Dictionary = find_card("Jace Beleren", "Battlefield")
 	return check(not jace.is_empty() and int(jace.get("counters", {}).get("LOYALTY", 0)) == 3, "Maze of Ith prevents the flying Angel's damage to Jace: " + str(jace.get("counters", {})))
 
-## Duelist's Heritage ("you may have target attacking creature gain double strike") asks yes/no on
-## its card before any target. No: nothing to pick and nothing gains double strike. Yes (heritage-yes):
-## the target tether follows and Forge's own later "use it?" is answered from that Yes.
+## Duelist's Heritage ("you may have target attacking creature gain double strike") is one question:
+## Don't use needs no pick, and confirming a target says yes. Forge's later "use it?" never shows.
 func heritage() -> bool:
 	return await _heritage(false)
 
@@ -2148,18 +2147,19 @@ func _heritage(use: bool) -> bool:
 	var panel: Control = ui.interaction_panel
 	if not check(panel.target_tether and panel.callout.visible and panel.target_staged.is_empty(), "The target tether waits for the player's own pick"): return false
 	await capture("target")
-	if not await select_named("Craw Wurm"): return false
-	if not await pass_until(func(): return ui.snapshot.prompt.get("inputKind", "") == "InputConfirm" and int(ui.snapshot.prompt.get("cardId", -1)) == heritage_id, 80): return check(false, "Heritage asks Yes or No when it resolves")
-	await capture("use")
-	if not check(panel.callout.visible and not panel.target_tether and not panel.callout.no_button.disabled
-			and panel.callout.line.text.to_lower().contains("craw wurm"), "The Yes/No tether names the targeted attacker and lets the player decline: " + str(ui.snapshot.prompt) + " / " + panel.callout.line.text): return false
-	var button: Button = panel.callout.yes_button if use else panel.callout.no_button
-	button.pressed.emit()
-	if not await pass_until(func(): return ui.snapshot.stack.is_empty() and ui.snapshot.prompt.get("inputKind", "") == "InputPassPriority", 80): return check(false, "The trigger finishes after the player's answer")
+	if not check(panel.callout.no_button.visible and not panel.callout.no_button.disabled, "Don't use is available before any pick"): return false
+	if use:
+		if not await select_named("Craw Wurm"): return false
+	else: panel.callout.no_button.pressed.emit()
+	var asked_again := [false]
+	if not await pass_until(func():
+		if ui.snapshot.prompt.get("inputKind", "") == "InputConfirm": asked_again[0] = true
+		return ui.snapshot.stack.is_empty() and ui.snapshot.prompt.get("inputKind", "") == "InputPassPriority", 80): return check(false, "The trigger finishes after the player's answer")
+	if not check(not asked_again[0], "Forge's own yes/no is answered from the first choice"): return false
 	var wurm := find_card("Craw Wurm", "Battlefield")
 	var bears := find_card("Grizzly Bears", "Battlefield")
 	var target := "targeting [Craw Wurm (%d)]" % int(wurm.id)
-	if not check(ui.snapshot.log.any(func(entry): return entry.begins_with("Add To Stack:") and entry.contains("Duelist's Heritage") and entry.contains(target)), "Forge puts Heritage on the stack targeting the Wurm's exact instance"): return false
+	if use and not check(ui.snapshot.log.any(func(entry): return entry.begins_with("Add To Stack:") and entry.contains("Duelist's Heritage") and entry.contains(target)), "Forge puts Heritage on the stack targeting the Wurm's exact instance"): return false
 	var strikers := [wurm, bears].filter(func(card): return card.get("keywords", []).has("DOUBLE_STRIKE")).map(func(card): return card.name)
 	return check(strikers == (["Craw Wurm"] if use else []), "Double strike went to %s" % [strikers])
 func no_legal_blocks() -> bool:

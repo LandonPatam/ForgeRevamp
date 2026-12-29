@@ -1,4 +1,4 @@
-# Attack with the Bears and the Wurm. Target the Wurm with Duelist's Heritage, then say No on resolution to decline double strike.
+# Attack with the Bears and the Wurm. On Duelist's Heritage press Don't use, without picking a creature: nothing gains double strike.
 activeplayer=p0
 activephase=MAIN1
 turn=5

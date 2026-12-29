@@ -342,7 +342,7 @@ func _confirm_scry() -> void:
 
 ## The effect's text, a row per targetable player, and what is picked so far (lines are drawn by
 ## InteractionPanel from this box to each pick). `staged` holds {kind, id, name}.
-func present_targets(source_name: String, effect_text: String, players: Array, staged: Array, low: int, high: int, ready: bool, can_cancel: bool) -> void:
+func present_targets(source_name: String, effect_text: String, players: Array, staged: Array, low: int, high: int, ready: bool, can_cancel: bool, declinable: bool = false) -> void:
 	_leave_scry()
 	_leave_card_mode()
 	face.hide()
@@ -378,8 +378,9 @@ func present_targets(source_name: String, effect_text: String, players: Array, s
 	yes_button.visible = true
 	yes_button.text = "[Y] No target" if count == 0 and low == 0 else ("[Y] Confirm target" if high == 1 else "[Y] Confirm %d target%s" % [count, "" if count == 1 else "s"])
 	yes_button.disabled = not ready or count < low or count > high or (count == 0 and low > 0)
-	no_button.text = "[N] Cancel"
-	no_button.visible = can_cancel
+	# A "you may" trigger can be turned down before picking anything.
+	no_button.text = "[N] Don't use" if declinable else "[N] Cancel"
+	no_button.visible = can_cancel or declinable
 	no_button.disabled = not ready
 
 func leave_targets() -> void:
