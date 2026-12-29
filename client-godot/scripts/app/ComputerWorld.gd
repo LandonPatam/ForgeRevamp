@@ -73,6 +73,9 @@ var settings_feedback_pending := false
 var play_down_at := 0
 var settings_down_at := 0
 var play_animation: Tween
+var ready_led_animation: Tween
+var ready_led_level := 0.0
+var key_led_held := false
 var play_enabled := false
 var room_environment: Environment
 var room_key: DirectionalLight3D
@@ -530,12 +533,28 @@ func wait_for_key_feedback(is_play: bool) -> void:
 	else: await RenderingServer.frame_post_draw
 
 func _play_led(lit: bool) -> void:
+	key_led_held = lit
+	_update_play_led()
+
+func pulse_ready_led() -> void:
+	if not is_instance_valid(play_activity_led): return
+	if ready_led_animation != null: ready_led_animation.kill()
+	ready_led_animation = create_tween().set_trans(Tween.TRANS_SINE)
+	ready_led_animation.tween_method(_set_ready_led_level, ready_led_level, 1.0, 0.12)
+	ready_led_animation.tween_method(_set_ready_led_level, 1.0, 0.0, 0.48)
+
+func _set_ready_led_level(value: float) -> void:
+	ready_led_level = value
+	_update_play_led()
+
+func _update_play_led() -> void:
 	var material := play_activity_led.material_override as StandardMaterial3D
-	material.albedo_color = KEY_LED if lit else Color("263035")
+	var level := 1.0 if key_led_held else ready_led_level
+	material.albedo_color = Color("263035").lerp(KEY_LED, level)
 	# Keep one shader variant while blinking; change only its light output.
 	material.emission_enabled = true
 	material.emission = KEY_LED
-	material.emission_energy_multiplier = 0.12 if lit else 0.0
+	material.emission_energy_multiplier = 0.12 * level
 
 func settings_button_rect() -> Rect2:
 	return _key_rect(SETTINGS_CENTER, Vector2(0.26, KEY_HEIGHT))

@@ -114,21 +114,20 @@ func run(root: Control) -> void:
 
 	deadline = Time.get_ticks_msec() + 15000
 	await click(app.editor_surface, app.editor.catalog_button)
-	if not await until(func(): return is_instance_valid(app.editor.card_search) and app.editor.overlay.visible, "scaled Add Cards input"): return
+	if not await until(func(): return is_instance_valid(app.editor.card_search) and app.editor.catalog_panel.visible and is_equal_approx(app.editor.catalog_panel.modulate.a, 1.0) and not app.editor.overlay.visible, "scaled Add Cards input after the catalog fades in"): return
 	await capture("card-search")
-	# The selected floppy overlaps this part of the dialog. Compare the final
-	# window against the editor texture to catch cross-viewport occlusion.
+	# Compare the docked catalog against the editor texture to catch occlusion.
 	if DisplayServer.get_name() != "headless":
 		RenderingServer.force_draw()
 		var sample := Vector2i(app.editor.card_search.query.get_global_rect().get_center() * active_scale)
 		var actual: Color = app.get_viewport().get_texture().get_image().get_pixelv(sample)
 		var expected: Color = app.editor_surface.viewport.get_texture().get_image().get_pixelv(sample)
-		if not check(Vector3(actual.r, actual.g, actual.b).distance_to(Vector3(expected.r, expected.g, expected.b)) < 0.03, "Add Cards draws above the selected floppy"): return
+		if not check(Vector3(actual.r, actual.g, actual.b).distance_to(Vector3(expected.r, expected.g, expected.b)) < 0.03, "The docked search draws at the selected scale"): return
 	await click(app.editor_surface, app.editor.card_search.query)
-	if not check(app.editor.card_search.query.has_focus(), "Add Cards search receives clicks over the floppy"): return
+	if not check(app.editor.card_search.query.has_focus(), "Add Cards search receives clicks"): return
 	app.editor.close_transient_ui()
 	await click(app.editor_surface, app.editor.deck_button)
-	if not await until(func(): return not app.editor.catalog_mode, "scaled deck-button input"): return
+	if not await until(func(): return not app.editor.catalog_panel.visible, "scaled deck-button input"): return
 	await capture("editor")
 	app.editor._show_import()
 	await app.get_tree().process_frame
@@ -261,7 +260,7 @@ func _artwork_input_check() -> bool:
 	if not check(editor.get_viewport().get_embedded_subwindows().is_empty(), "Selecting a variant leaves no embedded popup blocking X"): return false
 	var close: Button = editor.dialog.get_child(0).get_child(0).get_child(2)
 	await click(app.editor_surface, close)
-	if not check(not editor.overlay.visible, "X closes card details after choosing a variant without Escape"): return false
+	if not await until(func(): return not editor.overlay.visible, "X closes card details after choosing a variant without Escape"): return false
 	if not await _artwork_gallery_check(): return false
 	return true
 
@@ -289,6 +288,13 @@ func _artwork_gallery_check() -> bool:
 	if not check(editor.context_menu.visible, "The deck card context menu opens"): return false
 	var menu: PopupMenu = editor.context_menu
 	if not check(app.editor_surface.full_input, "A context popup owns input across the whole editor surface"): return false
+	menu.position = Vector2i(120, 120)
+	await app.get_tree().process_frame
+	await _artwork_click_point(app.editor_surface.global_position + Vector2(40, 40) * active_scale)
+	if not check(not editor.popup_open() and not app.editor_surface.full_input and app.editor_surface.z_index == 0, "Clicking outside the card menu dismisses it and restores editor input"): return false
+	if app.get_window().size.x < 2000: editor._card_context(editor.shown_cards[0])
+	else: await _artwork_click_point(deck_point, MOUSE_BUTTON_RIGHT)
+	if not check(menu.visible, "The next right-click reopens the card menu"): return false
 	# This menu has four actions on either side of Change artwork, with
 	# matching separators. Keep it inside the physical Retina test display.
 	menu.position = Vector2i(120, 120)
@@ -314,7 +320,7 @@ func _artwork_gallery_check() -> bool:
 	await _artwork_click_point(app.editor_surface.global_position + tile.get_global_rect().get_center() * active_scale, MOUSE_BUTTON_LEFT, editor)
 	await app.get_tree().process_frame
 	if not check(editor.draft.sections[section].any(func(value): return value.key == chosen_key and int(value.quantity) == quantity), "A thumbnail click applies the chosen artwork with its original quantity and section"): return false
-	if not check(not editor.overlay.visible, "Artwork thumbnail click dismisses the gallery without opening card details"): return false
+	if not await until(func(): return not editor.overlay.visible, "Artwork thumbnail click dismisses the gallery without opening card details"): return false
 	await capture("artwork-return-to-deck")
 	# The next ordinary card click and its X must work without clearing capture
 	# with Escape, the original symptom after a mouse-opened artwork gallery.
@@ -325,7 +331,7 @@ func _artwork_gallery_check() -> bool:
 	await app.get_tree().process_frame
 	var close: Button = editor.dialog.get_child(0).get_child(0).get_child(2)
 	await click(app.editor_surface, close)
-	if not check(not editor.overlay.visible, "X closes card details after the real artwork flow without Escape"): return false
+	if not await until(func(): return not editor.overlay.visible, "X closes card details after the real artwork flow without Escape"): return false
 	print("PASS: mouse-opened artwork gallery applies selection, preserves quantity/section and releases input for X")
 	return true
 

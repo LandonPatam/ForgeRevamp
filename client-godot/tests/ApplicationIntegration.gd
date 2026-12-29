@@ -846,7 +846,11 @@ func online_join_check() -> bool:
 	var stopped: Dictionary = await call_api("match.stop", {"session": started.get("session", "")})
 	if not check(not stopped.has("error"), "The host's engine stops"): return false
 	if not await until(func(): return app.game == null and not app.busy and not app.ending_session and app.computer.session_disk == null, "host stop automatically returns the joined app home"): return false
-	if not check(remote_adapter.ended and remote_adapter.seat_token.is_empty() and not app.remote_game and app.remote_token.is_empty() and app.net.is_idle(), "Host stop clears the joined table, token and lobby without a confirmation"): return false
+	if not check(remote_adapter.ended and remote_adapter.seat_token.is_empty() and not app.remote_game and app.remote_token.is_empty(), "Host stop clears the joined table and seat token without a confirmation"): return false
+	if not await until(func(): return app.net.is_joined() and not app.net.is_ready(), "host stop returns the player to the reopened lobby"): return false
+	app.net.leave()
+	# The following recovery fixture represents a separate session on an unavailable host.
+	app.net.rejoin_info.clear()
 	if not await until(func(): return app.computer.world.play_enabled, "Play ready after the host ends an online game"): return false
 	if not check(app.remote_store.read().is_empty() and not FileAccess.file_exists(app.remote_store.path), "Host stop removes saved credentials"): return false
 	await capture("app-online-host-ended-home")
@@ -1023,6 +1027,16 @@ func run(root: Control) -> void:
 	app.computer.set_deck_filter("custom", false)
 	if not check(startup_seen[0] and app.computer.world.camera.transform.is_equal_approx(app.computer.world.home_transform) and app.computer.phase == "idle" and app.startup_progress.process_mode == Node.PROCESS_MODE_DISABLED, "Startup reaches the home camera and restores controls only after the monitor transition"): return
 	if not check(app.view == "menu" and app.game == null, "Opening the menu must not start a game"): return
+	await app.get_tree().process_frame
+	var left: Control = app.computer.party_terminal
+	var right: Control = app.computer.friends_terminal
+	if not check(left.visible and right.visible and left.get_global_rect().end.x < app.size.x * 0.5 and right.global_position.x > app.size.x * 0.5, "Party and Friends sit on opposite sides of the home computer"): return
+	await click_control(app.home_friends_button)
+	if not await until(func(): return right.friends_open and right.friends_panel.host.has_focus() and is_equal_approx(right.friends_reveal, 1.0), "Friends sign-in expands inline and focuses the server field"): return
+	if not check(not is_instance_valid(app.confirm) and right.friends_panel.form.visible and left.visible, "The sign-in form stays in Friends without taking over the home screen"): return
+	await capture("app-inline-friends")
+	await press_key(KEY_ESCAPE)
+	if not await until(func(): return not right.friends_scroll.visible and app.home_friends_button.text == "Sign in", "Escape collapses the Friends form"): return
 	if not check_carousel_seams(): return
 	var placement = preload("res://scripts/app/WindowPlacement.gd")
 	# A second monitor above the chosen monitor must never receive the title bar.
@@ -1035,6 +1049,13 @@ func run(root: Control) -> void:
 	if not check(placement.client_rect(Vector2i(2560, 1440), roomy, Vector2i(16, 39), Vector2i(8, 31)).size == Vector2i(2560, 1440), "Keep the requested resolution when the decorated window fits"): return
 	if not check(app.computer.forge_badge.tooltip_text == "Forge connected and running", "Menu connection badge reflects the live Forge connection"): return
 	if not await until(func(): return app.selected_deck.get("legal", false), "main menu validates the selected disk for physical Play"): return
+	var idle_party_height: float = left.size.y
+	await click_control(app.party_join_button)
+	if not await until(func(): return left.join_open and left.join_address.has_focus() and is_equal_approx(left.join_row.modulate.a, 1.0) and left.size.y > idle_party_height + 30, "Join expands the Party terminal and focuses its address field"): return
+	if not check(not is_instance_valid(app.confirm) and left.join_address.is_visible_in_tree(), "Join stays inline without opening a modal"): return
+	await capture("app-inline-join")
+	await press_key(KEY_ESCAPE)
+	if not await until(func(): return not left.join_clip.visible and is_equal_approx(left.size.y, idle_party_height), "Escape returns the Party terminal to its idle size"): return
 	await app.get_tree().process_frame
 	await app.get_tree().process_frame
 	if "--app-night-baseline" in OS.get_cmdline_user_args() or "--app-night-review" in OS.get_cmdline_user_args():
@@ -1092,18 +1113,48 @@ func run(root: Control) -> void:
 	if not await until(func(): return app.selected_id == app.decks[0].id and absf(app.computer.shelf.cursor - app.computer.shelf.target) < 0.01, "carousel wraps back to the first deck"): return
 	if not await deck_filter_check(): return
 	if not await deck_search_check(): return
-	if not await online_join_check(): return
-	print("PASS: online join (seat, host start, disk insertion, table reveal, leave)")
 	app.show_menu()
 	app.get_window().size = Vector2i(1280, 800)
 	await app.get_tree().create_timer(0.4).timeout
 	await capture("app-main-menu-1280")
 	if not check(app.computer.shelf.get_global_rect().end.y <= app.size.y, "Computer and shelf fit at 1280x800: " + str(app.computer.shelf.get_global_rect())): return
+	if not check([left, right].all(func(panel): return panel.visible and panel.get_global_rect().end.y < app.computer.shelf.position.y), "Both social terminals fit above the carousel at 1280x800"): return
 	app.get_window().size = Vector2i(1600, 1000)
 	if "--app-menu-preview" in OS.get_cmdline_user_args():
+		var party := [
+			{"name":"Host", "kind":"host", "ready":true, "you":true},
+			{"name":"Maya", "kind":"player", "ready":false},
+			{"name":"Bot 1", "kind":"bot", "ready":true},
+			{"name":"Open seat", "kind":"open", "ready":false}]
+		var friends := [
+			{"name":"Maya", "kind":"friend", "avatar":2, "activity":"Editing a deck"},
+			{"name":"Rune", "kind":"friend", "avatar":3, "activity":"Offline"}]
+		var old_darkness: bool = app.computer.dark_mode
+		app.computer.party_terminal.present(party, "1/2 ready")
+		app.computer.friends_terminal.present(friends, "1 online", true)
+		app.party_host_button.text = "Stop hosting"
+		app.party_join_button.hide()
+		app.home_friends_button.text = "Manage friends"
+		app.computer.set_dark_mode(false, false, false)
+		await app.get_tree().create_timer(0.35).timeout
+		var activity: Label = right.rows.get_child(0).get_child(-1)
+		if not check(left.meter_values == Vector2i(1, 2) and is_equal_approx(left.ready_fraction, 0.5) and right.rows.get_child_count() == 2 and activity.size.x > 30, "Party readiness and readable friend presence animate into their terminal rows"): return
+		await capture("app-home-terminals-day")
+		app.computer.set_dark_mode(true, false, false)
+		party[1].ready = true
+		friends[1].activity = "In a lobby"
+		app.computer.party_terminal.present(party, "2/2 ready")
+		app.computer.friends_terminal.present(friends, "2 online", true)
+		app.computer.world.pulse_ready_led()
+		await app.get_tree().create_timer(0.18).timeout
+		if not check(app.computer.world.ready_led_level > 0.0 and left.sweep < 1.0 and right.sweep < 1.0, "Ready and presence changes pulse the terminal edge and the PLAY indicator"): return
+		await capture("app-home-terminals-night")
+		app.computer.set_dark_mode(old_darkness, false, false)
 		print("PASS: computer menu preview (native materials, two window sizes, carousel clicks, swipe, depth and wrapping)")
 		app.get_tree().quit()
 		return
+	if not await online_join_check(): return
+	print("PASS: online join (seat, host start, disk insertion, table reveal, leave)")
 	# A genuine lookup failure stays in the background and cannot open a modal.
 	var unavailable := {"key": "Missing artwork regression " + str(Time.get_ticks_usec()), "name": "Unavailable card face", "imageKey": "c:Unavailable card face"}
 	app.images.warm_deck({"sections": {"Main": [unavailable]}})
@@ -1132,7 +1183,7 @@ func run(root: Control) -> void:
 	if not check(app.editor.file_dialog == null and app.editor.images == app.images and app.editor.api == app.api, "First entry reuses shared services and defers filesystem UI"): return
 	var editor_shelf: Control = app.computer.shelf
 	if not await editor_precon_check(): return
-	if not check(editor_shelf.disk_height() >= 210 and editor_shelf.disk_height() <= home_disk_height, "Editor floppies fit the workspace while home floppies retain their larger readable size"): return
+	if not check(editor_shelf.disk_height() >= 140 and editor_shelf.disk_height() < home_disk_height and editor_shelf.editor_presentation == 1.0, "Editor floppies remain readable and take less space than the home carousel"): return
 	var color_index: int = editor_shelf.selected_index
 	var colored_id: String = editor_shelf.decks[color_index].id
 	var selected_before_color: String = app.editor.draft.id

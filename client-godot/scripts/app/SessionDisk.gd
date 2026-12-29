@@ -74,6 +74,10 @@ func update_info(value: Dictionary) -> void:
 	printed.text = "%s\n------------\n%s" % ["ONLINE SESSION" if reconnect else "LIVE SESSION", name_value.left(36)]
 	end_button.text = "Forget session" if reconnect else "End Game"
 	var values := ["TURN %d" % int(info.get("turn", 1)), str(info.get("phase", "")), "LIFE %d" % int(info.get("life", 40)), "CLICK TO REJOIN" if reconnect else "CLICK TO RESUME"]
+	if info.has("saved"):
+		printed.text = "%s\n------------\nCOMMANDER" % ("AUTOSAVE" if info.get("automatic", false) else "SAVE DISK")
+		values[1] = "%d PLAYERS" % int(info.players)
+		values[2] = Time.get_date_string_from_unix_time(int(float(info.saved) / 1000.0))
 	for index in range(state_lines.size()): state_lines[index].text = values[index]
 	details.text = "RESUME GAME\nTurn %d · %s\n%s" % [int(info.get("turn", 1)), str(info.get("phase", "")), name_value]
 	if reconnect: details.text = "REJOIN ONLINE GAME\n" + name_value

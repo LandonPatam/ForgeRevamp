@@ -81,6 +81,7 @@ public final class BridgeMain {
                 @Override public void stateChanged() { changed(); }
                 @Override public void gameInitialized(forge.game.Game game) { observeStartingToss(game); }
                 @Override public void send(JsonObject message) {
+                    if (restoring) return;
                     synchronized (publicationLock) {
                         changed();
                         publish(envelope(Seat.this, message).toString());
@@ -109,6 +110,18 @@ public final class BridgeMain {
     private BridgeServer onlineServer;
     private BridgeGuiGame gui;
     private final AtomicBoolean sessionEnding = new AtomicBoolean();
+    // Only the owned setup file or the local test runner can supply disk paths.
+    private java.nio.file.Path diskOutput, diskInput;
+    private List<String> diskKeys;
+    private DiskWriter diskWriter;
+    private long lastAutoRevision = -1;
+    private volatile boolean diskVerifying;
+    private volatile String diskError = "";
+    private List<RegisteredPlayer> diskSeats;
+    private List<String> diskDecks;
+    private volatile boolean restoring, diskPaused;
+    private final Map<Seat, Channel> diskReady = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.CompletableFuture<Void> resumeGate = new java.util.concurrent.CompletableFuture<>();
     private volatile boolean tableStarted;
     private forge.game.Game tossGame;
     private volatile JsonObject startingToss;
@@ -231,6 +244,7 @@ public final class BridgeMain {
                 case "--deck" -> deckName = args[i + 1];
                 case "--deck-file" -> deckFile = args[i + 1];
                 case "--test-state" -> testState = args[i + 1];
+                case "--disk-test-save", "--disk-test-load" -> { /* parsed below */ }
                 case "--setup-file" -> setupFile = args[i + 1];
                 case "--artwork-file" -> { /* handled below after the bridge exists */ }
                 case "--opponents" -> opponents = Integer.parseInt(args[i + 1]);
@@ -251,12 +265,26 @@ public final class BridgeMain {
         BridgeMain bridge = new BridgeMain();
         for (int i = 0; i + 1 < args.length; i += 2) {
             if (args[i].equals("--artwork-file")) bridge.artworkFile = java.nio.file.Path.of(args[i + 1]);
+            if (args[i].equals("--disk-test-save")) bridge.diskOutput = java.nio.file.Path.of(args[i + 1]);
+            if (args[i].equals("--disk-test-load")) bridge.diskInput = java.nio.file.Path.of(args[i + 1]);
         }
         try {
             if (setupFile != null) {
                 var path = java.nio.file.Path.of(setupFile);
                 BridgeProtocol.require(java.nio.file.Files.size(path) <= 500000, "Match settings file is too large");
                 bridge.matchSetup = JsonParser.parseString(java.nio.file.Files.readString(path)).getAsJsonObject();
+                if (bridge.matchSetup.has("diskPath")) {
+                    bridge.diskKeys = bridge.matchSetup.getAsJsonArray("diskKeys").asList().stream()
+                            .map(e -> e.getAsString()).toList();
+                    bridge.diskOutput = java.nio.file.Path.of(bridge.matchSetup.get("diskPath").getAsString());
+                    if (bridge.matchSetup.get("resumeDisk").getAsBoolean())
+                        bridge.diskInput = java.nio.file.Path.of(bridge.matchSetup.get("diskInput").getAsString());
+                }
+            }
+            if (bridge.diskInput != null || bridge.diskOutput != null) {
+                BridgeProtocol.require(opponents == 0 && testState == null && (deckFile != null || bridge.diskInput != null)
+                        && bridge.matchSetup.getAsJsonArray("remotes").size() > 0, "Disk tests require an all-human table");
+                bridge.restoring = bridge.diskInput != null;
             }
             bridge.run(new File(assets).getCanonicalPath(), port, deckName, deckFile, opponents, testState, installedOpponents);
         } catch (Throwable e) {
@@ -289,6 +317,9 @@ public final class BridgeMain {
 
     private void run(String assets, int port, String deckName, String deckFile, int opponents, String testState, boolean installedOpponents) throws Exception {
         GuiBase.setInterface(new HeadlessGuiBase(assets));
+        if (diskKeys != null) diskWriter = new DiskWriter(diskOutput,
+                matchSetup.get("autosaveKeep").getAsInt(), matchSetup.get("autosaveInterval").getAsInt(),
+                (disk, file) -> disk.publish(file, assets), () -> seats.get(0).dirty.set(true));
         System.out.println("Loading Forge from " + assets + " ...");
         long step = System.nanoTime();
         FModel.initialize(null, null);
@@ -314,6 +345,7 @@ public final class BridgeMain {
         });
         pump.scheduleWithFixedDelay(this::pushState, 100, 60, TimeUnit.MILLISECONDS);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (diskWriter != null) diskWriter.close();
             endOnlineSession();
             pump.shutdownNow();
             stats.report(true);
@@ -335,7 +367,9 @@ public final class BridgeMain {
     /** The lobby released this port moments ago, so allow it a little time to come free. */
     private void startOnlineServer(int port) throws Exception {
         for (int attempt = 1; ; attempt++) {
-            var candidate = BridgeServer.exposed(port, this::onOnlineMessage, this::awaitSeatToken, this::onOnlineDisconnect);
+            var candidate = diskKeys == null && (diskInput != null || diskOutput != null)
+                    ? new BridgeServer(port, this::onOnlineMessage, this::awaitSeatToken, this::onOnlineDisconnect)
+                    : BridgeServer.exposed(port, this::onOnlineMessage, this::awaitSeatToken, this::onOnlineDisconnect);
             try {
                 candidate.start();
                 onlineServer = candidate;
@@ -356,7 +390,10 @@ public final class BridgeMain {
     private void onOnlineMessage(Channel channel, String text) {
         Seat seat = seatByChannel.get(channel);
         if (seat != null) {
-            if (text.contains("\"leave\"") && isLeave(text)) abandon(seat);
+            if (text.contains("\"leave\"") && isLeave(text)) {
+                if (restoring || diskPaused) channel.close();
+                else abandon(seat);
+            }
             else onClientMessage(seat, channel, text);
             return;
         }
@@ -390,6 +427,7 @@ public final class BridgeMain {
         Seat seat = seatByChannel.remove(channel);
         if (seat == null || seat.channel != channel) return;
         seat.channel = null;
+        diskReady.remove(seat, channel);
         seat.absentSince = System.nanoTime();
         changed();
     }
@@ -467,7 +505,18 @@ public final class BridgeMain {
         List<Deck> all = new ArrayList<>();
         decks.forEach(all::add);
         Deck selectedFile = null;
-        if (deckFile != null) {
+        LiveSaveDisk disk;
+        if (diskInput != null && diskKeys != null) {
+            var saved = SaveDiskStore.read(diskInput);
+            BridgeProtocol.require(saved.keys().equals(diskKeys), "Incompatible Save Disk roster");
+            if (!diskInput.equals(diskOutput)) diskWriter.resumed(saved.turn());
+            disk = saved.match();
+        } else disk = diskInput == null ? null : LiveSaveDisk.read(diskInput);
+        if (disk != null) {
+            selectedFile = disk.deck(0);
+            all.clear();
+            all.add(selectedFile);
+        } else if (deckFile != null) {
             File file = new File(deckFile);
             BridgeProtocol.require(file.isFile(), "Deck file does not exist: " + deckFile);
             selectedFile = DeckFiles.read(file);
@@ -524,7 +573,7 @@ public final class BridgeMain {
         guis.put(human, gui);
         for (int i = 1; i < seats.size(); i++) {
             JsonObject settings = matchSetup.getAsJsonArray("remotes").get(i - 1).getAsJsonObject();
-            Deck deck = DeckFiles.read(new File(settings.get("deckFile").getAsString()));
+            Deck deck = disk != null ? disk.deck(i) : DeckFiles.read(new File(settings.get("deckFile").getAsString()));
             BridgeProtocol.require(deck != null && forge.deck.DeckFormat.Commander.getDeckConformanceProblem(deck) == null, settings.get("name").getAsString() + " needs a valid Commander deck");
             RegisteredPlayer remote = RegisteredPlayer.forCommander(deck);
             LobbyPlayer remotePlayer = new forge.player.LobbyPlayerHuman(settings.get("name").getAsString());
@@ -539,6 +588,23 @@ public final class BridgeMain {
         try { prepareArtwork(artworkDecks); }
         catch (Exception e) { System.err.println("[artwork] Background manifest unavailable: " + e.getMessage()); }
         System.out.println("Decks ready: " + regs.size() + " players");
+        if (diskOutput != null || diskInput != null) {
+            diskSeats = List.copyOf(regs);
+            diskDecks = LiveSaveDisk.manifest(artworkDecks);
+        }
+        if (disk != null) {
+            var task = new java.util.concurrent.FutureTask<forge.game.Game>(() ->
+                    disk.restore(diskSeats, diskDecks, seats.stream().map(s -> s.gui).toList()));
+            forge.util.ThreadUtil.invokeInGameThread(task);
+            var restored = task.get(60, TimeUnit.SECONDS);
+            observeDraws(restored);
+            diskPaused = true;
+            restoring = false;
+            changed();
+            resumeGate.join();
+            restored.getAction().invoke(restored.getPhaseHandler()::mainGameLoop);
+            return;
+        }
         HostedMatch match = GuiBase.getInterface().hostMatch();
         if (testState != null) {
             var prepared = new forge.game.GameState();
@@ -571,7 +637,11 @@ public final class BridgeMain {
         }
         // Observe original events on the game thread. In-process protocol delta
         // batches share live views and need no UI-side replay of those events.
-        match.getGame().subscribeToEvents(new Object() {
+        observeDraws(match.getGame());
+    }
+
+    private void observeDraws(forge.game.Game game) {
+        game.subscribeToEvents(new Object() {
             @com.google.common.eventbus.Subscribe public void onEvent(forge.game.event.GameEvent event) {
                 for (Seat seat : seats) seat.gui.trackDrawEvent(event);
                 changed();
@@ -624,7 +694,60 @@ public final class BridgeMain {
 
     private void pushState() {
         for (Seat seat : seats) pushState(seat);
+        if (diskWriter == null || restoring || diskPaused || sessionEnding.get()) return;
+        Seat host = seats.get(0);
+        long revision = host.revision.get();
+        if (revision == lastAutoRevision || host.snapshot == null || host.snapshot.revision() != revision) return;
+        for (Seat s : seats) {
+            if (s.snapshot != null && s.snapshot.revision() == s.revision.get()
+                    && s.snapshot.input() instanceof forge.gamemodes.match.input.InputPassPriority) {
+                lastAutoRevision = revision;
+                GuiBase.getInterface().invokeInEdtLater(() -> tryAutosave(host, revision));
+                break;
+            }
+        }
     }
+
+    // Only inspect the live game on the input EDT, while Forge waits for a human.
+    private LiveSaveDisk capturePosition(forge.game.Game game) {
+        int priority = 0;
+        for (Seat s : seats) {
+            BridgeProtocol.require(!s.gone && (!s.online() || s.channel != null && s.channel.isActive())
+                    && s.gui.openAsks().isEmpty() && s.gui.pendingDraws.isEmpty()
+                    && !s.gui.isLandUndoPending(), "A seat is absent or busy");
+            var controller = (PlayerControllerHuman) s.gui.getGameController();
+            var input = controller.getInputQueue().getInput();
+            if (input == null || input instanceof forge.gamemodes.match.input.InputLockUI) continue;
+            BridgeProtocol.require(input instanceof forge.gamemodes.match.input.InputPassPriority
+                    && controller.getPlayer() == game.getPhaseHandler().getPlayerTurn()
+                    && s.snapshot != null && s.snapshot.input() == input && s.snapshot.revision() == s.revision.get(),
+                    "Wait for active-player priority");
+            priority++;
+        }
+        BridgeProtocol.require(priority == 1, "No stable priority input");
+        SaveSafety.check(game);
+        return LiveSaveDisk.capture(game, diskSeats, diskDecks);
+    }
+
+    private void tryAutosave(Seat host, long revision) {
+        if (sessionEnding.get() || restoring || diskPaused || host.revision.get() != revision
+                || !(host.gui.getGameController() instanceof PlayerControllerHuman controller)) return;
+        var game = controller.getGame();
+        var phase = game.getPhaseHandler();
+        int turn = phase.getTurn();
+        if (!diskWriter.due(turn) || phase.getPhase() == null || !phase.getPhase().isMain()) return;
+        try {
+            var disk = capturePosition(game);
+            if (host.revision.get() == revision && !sessionEnding.get())
+                diskWriter.automatic(new SaveDiskStore(SaveDiskStore.FORMAT, System.currentTimeMillis(),
+                        turn, diskKeys, disk));
+        } catch (IllegalStateException | IllegalArgumentException unsafe) {
+            // Pending draw, decision or scheduled effect. Retry on the next priority snapshot.
+        } catch (RuntimeException failure) {
+            System.err.println("Autosave capture skipped: " + failure.getClass().getSimpleName());
+        }
+    }
+
 
     private boolean tableReady() {
         if (tableStarted) return true;
@@ -665,8 +788,8 @@ public final class BridgeMain {
 
     private void pushState(Seat seat) {
         try {
-            if (sessionEnding.get()) return;
-            if (seat.online() && !seat.gone && seat.channel == null && System.nanoTime() - seat.absentSince > ABSENT_LIMIT_NANOS) abandon(seat);
+            if (sessionEnding.get() || restoring) return;
+            if (!diskPaused && seat.online() && !seat.gone && seat.channel == null && System.nanoTime() - seat.absentSince > ABSENT_LIMIT_NANOS) abandon(seat);
             if (seat.gone) { releaseAbandonedInput(seat); return; }
             // Continue an authorized undo even if no further engine events arrive.
             seat.gui.advanceLandUndo();
@@ -680,7 +803,22 @@ public final class BridgeMain {
             Map<Integer, StackItemView> stackItems = new HashMap<>();
             GameStateJson builder = new GameStateJson(seat.gui, cards, players, stackItems);
             JsonObject state = stamp(seat, builder.build());
-            state.addProperty("tableReady", tableReady());
+            if (diskOutput != null && !seat.online()) {
+                state.addProperty("canSaveDisk", true);
+                state.addProperty("diskError", diskError);
+                if (diskWriter != null) {
+                    state.addProperty("autosavedTurn", diskWriter.verifiedTurn);
+                    state.addProperty("autosaveFailed", diskWriter.failed);
+                }
+            }
+            if (diskPaused) {
+                state.addProperty("diskStatus", diskVerifying ? "verifying" :
+                        diskInput != null && !resumeGate.isDone() ? "waiting" : "saved");
+                state.addProperty("diskMeReady", diskReady.containsKey(seat));
+                state.addProperty("diskReady", diskReady.size());
+                state.addProperty("diskSeats", seats.size());
+            }
+            state.addProperty("tableReady", diskPaused || tableReady());
             JsonObject toss = startingToss;
             if (toss != null) state.add("startingToss", toss.deepCopy());
             state.addProperty("revision", currentRevision);
@@ -794,6 +932,14 @@ public final class BridgeMain {
                 shutdown.start();
                 return;
             }
+            if (type.equals("diskSave") || type.equals("diskReady") || type.equals("diskCancel")) {
+                BridgeProtocol.require(diskInput != null || diskOutput != null, "Unknown message type");
+                long expected = BridgeProtocol.revision(msg.get("revision"));
+                String id = requestId;
+                GuiBase.getInterface().invokeInEdtLater(() -> diskRequest(seat, channel, id, type, expected));
+                return;
+            }
+            BridgeProtocol.require(!diskPaused && !restoring, "Table is suspended");
             if (type.equals("report")) {
                 // A bug report from the host's own app: Forge's full board export (every zone,
                 // hidden ones too), which is exactly the test-board format, written beside the
@@ -826,6 +972,64 @@ public final class BridgeMain {
         }
     }
 
+    private void diskRequest(Seat seat, Channel channel, String id, String type, long expected) {
+        try {
+            BridgeProtocol.require(!restoring && !sessionEnding.get() && channel.isActive()
+                    && (!seat.online() || seat.channel == channel), "Inactive seat");
+            if (seat.snapshot == null || seat.snapshot.revision() != expected || seat.revision.get() != expected) {
+                reply(seat, channel, "error", id, "stale_state", "Review the latest table");
+                return;
+            }
+            if (type.equals("diskReady")) {
+                BridgeProtocol.require(diskPaused && diskInput != null && !resumeGate.isDone(), "No restore pending");
+                if (diskReady.put(seat, channel) != channel) {
+                    channel.closeFuture().addListener(f -> { if (diskReady.remove(seat, channel)) changed(); });
+                }
+                if (seats.stream().allMatch(s -> {
+                    var connection = diskReady.get(s);
+                    return connection != null && connection.isActive() && (!s.online() || s.channel == connection);
+                })) {
+                    diskReady.clear();
+                    tableStarted = true;
+                    diskPaused = false;
+                    resumeGate.complete(null);
+                }
+            } else if (type.equals("diskCancel")) {
+                BridgeProtocol.require(!seat.online() && diskPaused && !diskVerifying && (diskInput == null || resumeGate.isDone()), "No saved pause");
+                diskPaused = false;
+            } else {
+                BridgeProtocol.require(!seat.online() && diskOutput != null && !diskPaused, "Host save unavailable");
+                var game = ((PlayerControllerHuman) seat.gui.getGameController()).getGame();
+                var disk = capturePosition(game);
+                BridgeProtocol.require(seat.revision.get() == expected, "Table changed while saving");
+                if (diskKeys == null) {
+                    disk.write(diskOutput);
+                    diskPaused = true;
+                } else {
+                    diskError = "";
+                    diskVerifying = true;
+                    diskPaused = true;
+                    var save = new SaveDiskStore(SaveDiskStore.FORMAT, System.currentTimeMillis(),
+                            game.getPhaseHandler().getTurn(), diskKeys, disk);
+                    diskWriter.manual(save, ok -> {
+                        if (!ok) {
+                            diskError = "Save failed verification or could not be written. Your game is still running.";
+                            diskPaused = false;
+                        }
+                        diskVerifying = false;
+                        changed();
+                    });
+                }
+            }
+            changed();
+            reply(seat, channel, "ack", id, type, "Checkpoint updated");
+        } catch (Exception error) {
+            if (!seat.online()) System.err.println("Disk request failed: " + error);
+            reply(seat, channel, "error", id, "disk_unavailable", error instanceof IllegalStateException
+                    ? error.getMessage() : "Save during the active player's main phase with an empty stack and no pending choices.");
+        }
+    }
+
     private void dispatchAction(Seat seat, Channel channel, String requestId, JsonObject msg) {
         BridgeGuiGame gui = seat.gui; // This seat's own controller and permissions, never the host's.
         String action = BridgeProtocol.string(msg, "action");
@@ -835,6 +1039,7 @@ public final class BridgeMain {
         long expectedRevision = BridgeProtocol.revision(msg.get("revision"));
         GuiBase.getInterface().invokeInEdtLater(() -> {
           try {
+            BridgeProtocol.require(!diskPaused && !restoring, "Table is suspended");
             Snapshot current = seat.snapshot;
             if (current == null || (!action.equals("phase_stop") && !action.equals("hold_phase") && (current.revision() != expectedRevision || seat.revision.get() != expectedRevision))) {
                 reply(seat, channel, "error", requestId, "stale_state", "State changed; review the latest snapshot before acting");

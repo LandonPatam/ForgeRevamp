@@ -44,6 +44,10 @@ func _process(_delta: float) -> void:
 	if main == null or not main.live: return
 	var state: Dictionary = main.snapshot
 	if state.is_empty(): return
+	if state.has("diskStatus"):
+		stuck_key = ""
+		_hide()
+		return
 	_record(state)
 	var waiting := _waiting(state)
 	var key := ""

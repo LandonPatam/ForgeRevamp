@@ -48,6 +48,9 @@ var selected_row := 0
 var blink_time := 0.0
 var row_name_width := 240.0
 var net: Node
+var social: Node
+var friends_panel: Control
+var friends_button: Button
 var game_running := false
 var online_body: VBoxContainer
 var server_field: LineEdit
@@ -107,6 +110,11 @@ func _ready() -> void:
 	var location := _text("COMMANDER.EXE  -  /MATCH/CONFIG", 15, DIM)
 	location.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(location)
+	if social != null:
+		friends_button = _button("FRIENDS", _open_friends)
+		bar.add_child(friends_button)
+		social.changed.connect(_social_status)
+		_social_status()
 	clock_label = _text("TTY01  |  " + Time.get_time_string_from_system(), 15, DIM)
 	bar.add_child(clock_label)
 	column.add_child(HSeparator.new())
@@ -163,6 +171,30 @@ func _ready() -> void:
 		if is_equal_approx(choice, display_scale_choice): display_scale_picker.select(display_scale_picker.item_count - 1)
 	display_scale_picker.item_selected.connect(func(index): display_scale_choice = display_choices[index])
 	display_row.add_child(display_scale_picker)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	display_row.add_child(spacer)
+	display_row.add_child(_text("HOST AUTOSAVE", 15))
+	var frequency := OptionButton.new()
+	frequency.name = "AutosaveFrequency"
+	var modes := ["off", "turn", "rotation", "five"]
+	for label in ["Off", "Every turn", "Full rotation", "Every 5 turns"]: frequency.add_item(label)
+	var selected := modes.find(value.get("autosave", "turn"))
+	frequency.select(selected if selected >= 0 else 1)
+	frequency.tooltip_text = "All-human online tables only. Uses the next safe main phase."
+	display_row.add_child(frequency)
+	var retention := OptionButton.new()
+	retention.name = "AutosaveHistory"
+	var counts := [1, 3, 5]
+	for count in counts: retention.add_item("Keep %d" % count)
+	var keep_index := counts.find(int(value.get("autosaveKeep", 3)))
+	retention.select(keep_index if keep_index >= 0 else 1)
+	retention.disabled = frequency.selected == 0
+	retention.item_selected.connect(func(index): value.autosaveKeep = counts[index])
+	frequency.item_selected.connect(func(index):
+		value.autosave = modes[index]
+		retention.disabled = index == 0)
+	display_row.add_child(retention)
 	column.add_child(display_row)
 	column.add_child(_text("Saved for this device. Applies after Save & Return.", 13, DIM))
 	column.add_child(footer)
@@ -582,7 +614,21 @@ func _join() -> void:
 	Preferences.save_last_server(server_field.text.strip_edges())
 	net.join(server_field.text, value.human, selected_deck)
 
+func _social_status() -> void:
+	var count: int = social.people.filter(func(p): return p.kind == "incoming").size()
+	var online_count: int = social.people.filter(func(p): return p.kind == "friend" and p.activity != "Offline").size()
+	friends_button.text = "FRIENDS  /  SIGN IN" if social.me.is_empty() else "FRIENDS  /  %d ONLINE" % online_count
+	if count: friends_button.text += "  +%d" % count
+
+func _open_friends() -> void:
+	if is_instance_valid(friends_panel): return
+	friends_panel = preload("res://scripts/app/FriendsPanel.gd").new()
+	friends_panel.social = social
+	friends_panel.profile = value.human
+	add_child(friends_panel)
+
 func _unhandled_key_input(event: InputEvent) -> void:
+	if is_instance_valid(friends_panel): return
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	for child in get_children():
 		if child is Window and child.visible: return

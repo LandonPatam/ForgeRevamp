@@ -7,7 +7,17 @@ var card: Dictionary = {}
 var images: Node
 var texture: Texture2D
 var hot := false
-var ink := P.TEXT
+var ink := P.TEXT:
+	set(value):
+		ink = value
+		if caption != null: caption.add_theme_color_override("font_color", ink)
+var show_caption := true
+var caption: Label
+var hover_tween: Tween
+var flash_tween: Tween
+var hover_amount := 0.0
+var change_amount := 0.0
+static var caption_font: SystemFont
 var deck_tile := false
 var selected := false
 var choose_on_release := false
@@ -32,6 +42,21 @@ func _ready() -> void:
 		add_child(deck_name_label)
 		resized.connect(_layout_deck_name)
 		_layout_deck_name()
+	elif show_caption:
+		if caption_font == null:
+			caption_font = SystemFont.new()
+			caption_font.font_names = PackedStringArray(["Segoe UI", "Helvetica Neue", "DejaVu Sans"])
+		caption = Label.new()
+		caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		caption.max_lines_visible = 2
+		caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		caption.add_theme_font_override("font", caption_font)
+		caption.add_theme_color_override("font_color", ink)
+		add_child(caption)
+		resized.connect(_layout_caption)
+		refresh_caption()
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	if images != null:
 		images.available.connect(func(key):
@@ -39,8 +64,8 @@ func _ready() -> void:
 				texture = images.request_texture(card)
 				queue_redraw())
 		if not card.is_empty(): texture = images.request_texture(card)
-	mouse_entered.connect(func(): hot = true; queue_redraw(); hovered.emit(card))
-	mouse_exited.connect(func(): hot = false; queue_redraw())
+	mouse_entered.connect(func(): _set_hover(true); hovered.emit(card))
+	mouse_exited.connect(func(): _set_hover(false))
 	gui_input.connect(func(event):
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 			accept_event()
@@ -59,6 +84,37 @@ func _ready() -> void:
 					if Rect2(Vector2.ZERO, size).has_point(event.position): chosen.emit(card)
 			elif event.pressed: chosen.emit(card))
 	resized.connect(queue_redraw)
+
+func refresh_caption() -> void:
+	if caption == null: return
+	caption.text = card.get("name", "")
+	_layout_caption()
+
+func _layout_caption() -> void:
+	var top := 9.0 + maxf(0.0, size.x - 6) * 1.4
+	caption.position = Vector2(3, roundf(top))
+	caption.size = Vector2(maxf(0, size.x - 6), maxf(0, size.y - top))
+	caption.add_theme_font_size_override("font_size", clampi(roundi(size.x * 0.105), 14, 18))
+
+func _set_hover(value: bool) -> void:
+	hot = value
+	if hover_tween != null: hover_tween.kill()
+	hover_tween = create_tween().set_trans(Tween.TRANS_SINE)
+	hover_tween.tween_method(func(amount: float): hover_amount = amount; queue_redraw(), hover_amount, 1.0 if value else 0.0, 0.13)
+
+func reset_motion() -> void:
+	if hover_tween != null: hover_tween.kill()
+	if flash_tween != null: flash_tween.kill()
+	hot = false
+	hover_amount = 0.0
+	change_amount = 0.0
+	selection_pressed = false
+	context_pressed = false
+
+func highlight_change() -> void:
+	change_amount = 1.0
+	flash_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	flash_tween.tween_method(func(amount: float): change_amount = amount; queue_redraw(), 1.0, 0.0, 0.36)
 
 func _layout_deck_name() -> void:
 	if deck_name_label == null: return
@@ -85,7 +141,10 @@ func _draw() -> void:
 		return
 	var face := Rect2(3, 3, size.x - 6, (size.x - 6) * 1.4)
 	_face(face, font, Color("242528"), true)
-	if hot: draw_style_box(P.box(Color.TRANSPARENT, highlight, roundi(face.size.x*7.0/144.0+2), 0), face.grow(2))
+	if hover_amount > 0.0 or change_amount > 0.0:
+		var edge := Color("79dfce") if change_amount >= hover_amount else highlight
+		edge.a = maxf(change_amount, hover_amount)
+		draw_style_box(P.box(Color.TRANSPARENT, edge, roundi(face.size.x * 7.0 / 144.0 + 2), 0), face.grow(2))
 	if int(card.get("quantity", 1)) > 1:
 		var badge := Rect2(size.x - 46, 12, 37, 28)
 		draw_style_box(P.box(Color("242528"), Color("878b90"), 6, 0), badge)
@@ -94,7 +153,6 @@ func _draw() -> void:
 		var commander_badge := Rect2(8, 12, minf(92, size.x - 16), 22)
 		draw_style_box(P.box(Color("245d63"), Color("96c6bc"), 5, 0), commander_badge)
 		draw_string(font, commander_badge.position + Vector2(3, 15), "COMMANDER", HORIZONTAL_ALIGNMENT_CENTER, commander_badge.size.x - 6, 11, Color.WHITE)
-	draw_string(font, Vector2(2, face.end.y + 21), card.get("name", ""), HORIZONTAL_ALIGNMENT_CENTER, size.x - 4, 12, ink)
 
 func _face(rect: Rect2, font: Font, fill: Color, front: bool = false) -> void:
 	if rect.size.x <= 4 or rect.size.y <= 4: return

@@ -8,6 +8,8 @@ var ok_button_text := "Continue"
 var cancel_button_text := "Keep playing"
 ## False for announcements with a single button; Escape then acts as that button.
 var show_cancel := true
+var allow_escape := true
+var save_info: Dictionary = {}
 var heading: Label
 var message: Label
 var ok: Button
@@ -42,7 +44,38 @@ func _ready() -> void:
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	message.custom_minimum_size.x = 484
 	message.add_theme_font_size_override("font_size", 18)
-	column.add_child(message)
+	if save_info.is_empty():
+		column.add_child(message)
+	else:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 20)
+		column.add_child(row)
+		var floppy := preload("res://scripts/app/SessionDisk.gd").new()
+		floppy.custom_minimum_size = Vector2(196, 196)
+		floppy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(floppy)
+		floppy.update_info(save_info)
+		floppy.details.hide()
+		floppy.end_button.hide()
+		floppy.resume_requested.connect(func(): confirmed.emit())
+		var choices: Array = save_info.get("choices", [])
+		if not choices.is_empty():
+			var picker := OptionButton.new()
+			picker.name = "RecoveryPoints"
+			picker.fit_to_longest_item = false
+			picker.custom_minimum_size.y = 40
+			for entry in choices:
+				var timestamp := Time.get_datetime_string_from_unix_time(int(float(entry.saved) / 1000.0), true)
+				picker.add_item("%s  ·  Turn %d  ·  %s  ·  %s UTC" % [
+					"Auto" if entry.automatic else "Manual", int(entry.turn), str(entry.player).left(14), timestamp.left(16)])
+			picker.item_selected.connect(func(index):
+				save_info.merge(choices[index], true)
+				floppy.update_info(save_info)
+				heading.text = "Resume turn %d?" % int(save_info.turn))
+			column.add_child(picker)
+		message.custom_minimum_size.x = 268
+		message.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(message)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	column.add_child(buttons)
@@ -69,6 +102,9 @@ func popup_centered() -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if visible and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		if not allow_escape:
+			get_viewport().set_input_as_handled()
+			return
 		if show_cancel: canceled.emit()
 		else: confirmed.emit()
 		get_viewport().set_input_as_handled()

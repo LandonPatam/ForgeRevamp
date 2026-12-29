@@ -27,10 +27,17 @@ final class MatchService implements AutoCloseable {
         this.library = library; this.assets = assets; this.installedOpponents = installedOpponents; this.lobby = lobby;
     }
 
+    private Path diskFile(List<String> keys) {
+        if (keys.isEmpty() || keys.contains("") || new HashSet<>(keys).size() != keys.size()) return null;
+        return SaveDiskStore.file(Path.of(System.getProperty("forgeui.data", "../client-godot/artifacts"),
+                "save-disks").toAbsolutePath().normalize(), keys);
+    }
+
     JsonObject handle(JsonObject request) throws Exception {
         String caller = DeckLibrary.string(request, "owner", "");
         BridgeProtocol.require(caller.length() >= 16 && caller.length() <= 100, "Missing application identity");
         return switch (DeckLibrary.string(request, "op", "")) {
+            case "match.disk" -> DiskHistory.catalog(diskFile(lobby.diskKeys()));
             case "match.start" -> start(request, caller);
             case "match.status" -> {
                 BridgeProtocol.require(process == null || owner.equals(caller), "Another application owns the current game");
@@ -79,7 +86,33 @@ final class MatchService implements AutoCloseable {
         if (request.has("setup")) {
             JsonObject setup = MatchSetup.prepare(request.getAsJsonObject("setup"), library, DeckLibrary.string(request, "id", ""), lobby.playerCount());
             BridgeProtocol.require(setup.getAsJsonArray("bots").size() + lobby.playerCount() >= 1, "Add a bot or wait for a player to join");
-            lobby.beginMatch(setup); // Frees the online port; the match process binds it next.
+            var keys = lobby.diskKeys();
+            Path save = setup.getAsJsonArray("bots").isEmpty() ? diskFile(keys) : null;
+            SaveDiskStore restore = null;
+            String stamp = DeckLibrary.string(request, "resumeDisk", "");
+            if (!stamp.isEmpty()) {
+                var chosen = DiskHistory.list(save).stream().filter(e -> e.id().equals(stamp)).findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Save changed or missing. Reconnect the original group."));
+                restore = chosen.disk();
+                setup.addProperty("diskInput", chosen.file().toString());
+            }
+            if (save != null) {
+                var prefs = request.getAsJsonObject("setup");
+                String frequency = DeckLibrary.string(prefs, "autosave", "turn");
+                int interval = switch (frequency) {
+                    case "off" -> 0;
+                    case "rotation" -> keys.size() + 1;
+                    case "five" -> 5;
+                    default -> 1;
+                };
+                int keep = prefs.has("autosaveKeep") ? prefs.get("autosaveKeep").getAsInt() : 3;
+                setup.addProperty("autosaveInterval", interval);
+                setup.addProperty("autosaveKeep", keep == 1 || keep == 5 ? keep : 3);
+                setup.addProperty("diskPath", save.toString());
+                setup.addProperty("resumeDisk", restore != null);
+                setup.add("diskKeys", new com.google.gson.Gson().toJsonTree(restore == null ? keys : restore.keys()));
+            }
+            lobby.beginMatch(setup, keys, restore); // Frees the online port; the match process binds it next.
             Path setupFile = logs.resolve(id + ".setup.json");
             Files.writeString(setupFile, setup.toString());
             arguments.set(arguments.indexOf("--opponents") + 1, Integer.toString(setup.getAsJsonArray("bots").size()));

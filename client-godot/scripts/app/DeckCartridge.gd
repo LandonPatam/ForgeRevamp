@@ -30,9 +30,10 @@ func _ready() -> void:
 	add_child(cover)
 	night_material = ShaderMaterial.new()
 	night_material.shader = preload("res://scripts/app/DiskNightLighting.gdshader")
-	images.available.connect(func(key):
-		var current: Dictionary = deck.get("cover", {})
-		if face_view != null and key == current.get("key", ""): _set_artwork(images.request_texture(current)))
+	if images != null: # Save Disk labels have no artwork provider.
+		images.available.connect(func(key):
+			var current: Dictionary = deck.get("cover", {})
+			if face_view != null and key == current.get("key", ""): _set_artwork(images.request_texture(current)))
 	resized.connect(_layout)
 	_layout()
 	if not lazy_face: ensure_face()

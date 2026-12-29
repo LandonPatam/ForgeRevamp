@@ -44,6 +44,8 @@ var last_card_render_ms := 0.0
 var card_render_generation := 0
 var new_slot_active := false
 var card_search: Control
+var editing_area: BoxContainer
+var catalog_panel: PanelContainer
 var validate_button: Button
 var validation_reason: Label
 var delete_button: Button
@@ -66,6 +68,11 @@ var section_filter: OptionButton
 var count_label: Label
 var library_label: Label
 var stats_label: Label
+var modal_motion: Tween
+var grid_motion: Tween
+var catalog_motion: Tween
+var artwork_motion: Tween
+var closing_dialog := false
 var status_label: Label
 var connection_label: Label
 var empty_label: Label
@@ -226,7 +233,11 @@ func _build() -> void:
 		carousel = preload("res://scripts/app/DeckCarousel.gd").new()
 		carousel.images = images
 		carousel.position = Vector2(0, 60)
-		carousel.size = Vector2(size.x, 225)
+		carousel.size = Vector2(size.x, 208)
+		carousel.minimum_disk_height = 140
+		carousel.maximum_disk_height = 196
+		carousel.selection_lift = 0.0
+		carousel.editor_presentation = 1.0
 		carousel.configure_editor(true)
 		carousel.deck_selected.connect(func(index): select_deck(decks[index].id))
 		carousel.new_deck_requested.connect(create_from_carousel)
@@ -280,7 +291,8 @@ func _build() -> void:
 		tab_styles.inactive[style] = catalog_button.get_theme_stylebox(style)
 	actions.add_child(deck_button)
 	actions.add_child(catalog_button)
-	stats_label = _label("", 13, P.MUTED)
+	stats_label = _label("", 17)
+	stats_label.add_theme_font_override("font", P.display_font().base_font)
 	actions.add_child(stats_label)
 	var validation_group := HBoxContainer.new()
 	validation_group.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -305,10 +317,22 @@ func _build() -> void:
 	actions.add_child(_button("Deck actions", _show_actions))
 	save_button = _button("Save deck", _save, true)
 	actions.add_child(save_button)
+	editing_area = BoxContainer.new()
+	editing_area.add_theme_constant_override("separation", 16)
+	editing_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	main.add_child(editing_area)
+	catalog_panel = PanelContainer.new()
+	catalog_panel.hide()
+	editing_area.add_child(catalog_panel)
+	var deck_area := VBoxContainer.new()
+	deck_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	deck_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	deck_area.add_theme_constant_override("separation", 8)
+	editing_area.add_child(deck_area)
 	var filters := HFlowContainer.new()
-	main.add_child(filters)
+	deck_area.add_child(filters)
 	search = LineEdit.new()
-	search.placeholder_text = "Search cards or rules text…"
+	search.placeholder_text = "Filter this deck…"
 	search.custom_minimum_size.x = 200
 	search.clear_button_enabled = true
 	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -332,16 +356,18 @@ func _build() -> void:
 	density_slider.value_changed.connect(_density_changed)
 	density_value = _label("Auto" if preferred_columns == 0 else str(preferred_columns), 13)
 	density_value.custom_minimum_size.x = 40
-	filters.add_child(_label("Cards per row", 12, P.MUTED))
-	filters.add_child(density_slider)
-	filters.add_child(density_value)
+	var density_row := HBoxContainer.new()
+	density_row.add_child(_label("Cards per row", 12, P.MUTED))
+	density_row.add_child(density_slider)
+	density_row.add_child(density_value)
+	filters.add_child(density_row)
 	card_scroll = ScrollContainer.new()
 	card_scroll.custom_minimum_size.y = 160
 	card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	card_scroll.resized.connect(_resize)
-	main.add_child(card_scroll)
+	deck_area.add_child(card_scroll)
 	card_grid = GridContainer.new()
 	card_grid.columns = 6
 	card_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -423,15 +449,18 @@ func _exit_tree() -> void:
 func _resize() -> void:
 	queue_redraw()
 	if carousel != null:
-		carousel.size = Vector2(size.x, clampf(size.y * 0.38, 290, 390))
+		carousel.size = Vector2(size.x, clampf(size.y * 0.26, 176, 232))
 		set_workspace_top(carousel.position.y + carousel.size.y + 6)
 	if card_grid == null: return
-	var width := maxf(400, card_scroll.size.x - 16)
+	editing_area.vertical = size.x < 760 and catalog_panel.visible
+	catalog_panel.custom_minimum_size.x = 0 if editing_area.vertical else clampf(size.x * 0.25, 290, 380)
+	var width := maxf(100, card_scroll.size.x - 16)
 	var automatic_width := clampf((card_scroll.size.y-40)/1.4, 140, 190)
-	card_grid.columns = preferred_columns if preferred_columns > 0 else maxi(2, ceili((width+15) / (automatic_width+15)))
+	var max_columns := maxi(1, floori((width + 15) / 69))
+	card_grid.columns = mini(preferred_columns, max_columns) if preferred_columns > 0 else maxi(1, ceili((width+15) / (automatic_width+15)))
 	var card_width := floorf((width - 15 * (card_grid.columns - 1)) / card_grid.columns)
 	for child in card_grid.get_children():
-		if child is Tile: child.custom_minimum_size = Vector2(card_width, card_width * 1.4 + 30)
+		if child is Tile: child.custom_minimum_size = Vector2(card_width, card_width * 1.4 + 47)
 
 func _clear(parent: Node) -> void:
 	for child in parent.get_children():
@@ -532,7 +561,7 @@ func _response(id: int, operation: String, result: Dictionary) -> void:
 			_summary()
 			_refresh_cards()
 			_render_decks()
-			overlay.hide()
+			_dismiss_dialog()
 			_request("list")
 		"validate":
 			if context.get("revision", -1) != revision: return
@@ -558,7 +587,7 @@ func _response(id: int, operation: String, result: Dictionary) -> void:
 		"printings":
 			if printing_cache.size() >= 32: printing_cache.erase(printing_cache.keys()[0])
 			printing_cache[context.get("name", "")] = result.cards
-			if overlay.visible and context.get("art_gallery", false) == artwork_mode and context.get("key", "") == inspect_card.get("key", ""):
+			if overlay.visible and not closing_dialog and context.get("art_gallery", false) == artwork_mode and context.get("key", "") == inspect_card.get("key", ""):
 				if context.get("art_gallery", false):
 					artwork_cards = result.cards
 					artwork_page = 0
@@ -589,7 +618,7 @@ func _failed(id: int, message: String) -> void:
 		var report := _label(message, 16)
 		report.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		body.add_child(report)
-		body.add_child(_button("Back to deck", func(): overlay.hide()))
+		body.add_child(_button("Back to deck", func(): _dismiss_dialog()))
 	if overlay.visible and is_instance_valid(import_status): import_status.text = message
 	_controls()
 
@@ -618,10 +647,17 @@ func _set_mode(catalog: bool) -> void:
 	if catalog:
 		_show_card_search()
 		return
-	overlay.hide()
-	catalog_mode = false
-	_refresh_cards()
-	_controls()
+	if not catalog_panel.visible: return
+	if catalog_motion != null: catalog_motion.kill()
+	var focus := get_viewport().gui_get_focus_owner()
+	if is_instance_valid(focus) and catalog_panel.is_ancestor_of(focus): focus.release_focus()
+	catalog_panel.process_mode = Node.PROCESS_MODE_DISABLED
+	catalog_motion = create_tween().set_trans(Tween.TRANS_SINE)
+	catalog_motion.tween_property(catalog_panel, "modulate:a", 0.0, 0.14)
+	catalog_motion.tween_callback(func():
+		catalog_panel.hide()
+		_resize()
+		_controls())
 
 func _filter_changed(_index: int) -> void:
 	_refresh_cards()
@@ -650,17 +686,30 @@ func _refresh_cards(keep_scroll: bool = false) -> void:
 			entry.commander = section == "Commander"
 			shown_cards.append(entry)
 	shown_cards.sort_custom(func(a, b):
-		if (a.section == "Commander") != (b.section == "Commander"): return a.section == "Commander"
+		var first := _deck_sort_group(a)
+		var second := _deck_sort_group(b)
+		if first != second: return first < second
 		if a.manaValue != b.manaValue: return a.manaValue < b.manaValue
 		return a.name < b.name)
 	_render_cards(0, keep_scroll)
+
+static func _deck_sort_group(card: Dictionary) -> int:
+	if card.section == "Commander": return 0
+	var types: String = card.get("typeLine", "")
+	var card_types := types.get_slice("—", 0).get_slice(" - ", 0).split(" ", false)
+	if "Land" in card_types: return 3
+	if "Creature" in card_types: return 1
+	return 2
 
 func _render_cards(append_from: int = 0, keep_scroll: bool = false) -> void:
 	var render_start := Time.get_ticks_usec()
 	var scroll_position := card_scroll.scroll_vertical
 	card_render_generation += 1
+	var old_quantities := {}
 	if append_from == 0:
 		for child in card_grid.get_children():
+			if keep_scroll and child is Tile:
+				old_quantities[[child.card.section, child.card.key]] = int(child.card.quantity)
 			card_grid.remove_child(child)
 			if child is Tile:
 				child.hide()
@@ -668,6 +717,7 @@ func _render_cards(append_from: int = 0, keep_scroll: bool = false) -> void:
 				card_pool.append(child)
 			else: child.queue_free()
 	var entries: Array = shown_cards.slice(append_from) if append_from > 0 else shown_cards
+	var flashes := 0
 	for card in entries:
 		var reused := not card_pool.is_empty()
 		var tile: Control = card_pool.pop_back() if reused else Tile.new()
@@ -675,7 +725,7 @@ func _render_cards(append_from: int = 0, keep_scroll: bool = false) -> void:
 		tile.card = card
 		tile.images = images
 		tile.ink = Color("304a55").lerp(Color("d5e6e3"), darkness)
-		tile.hot = false
+		tile.reset_motion()
 		if reused: tile.texture = images.request_texture(card)
 		tile.tooltip_text = card.name + "\n" + card.get("section", card.typeLine)
 		if not reused:
@@ -683,13 +733,23 @@ func _render_cards(append_from: int = 0, keep_scroll: bool = false) -> void:
 				if not overlay.visible and not context_menu.visible: _inspect(card))
 			tile.context_requested.connect(_card_context)
 		card_grid.add_child(tile)
+		tile.refresh_caption()
 		tile.show()
 		tile.queue_redraw()
+		if keep_scroll and flashes < 6 and int(card.quantity) != old_quantities.get([card.section, card.key], 0):
+			tile.highlight_change()
+			flashes += 1
 	if shown_cards.is_empty():
 		var empty := _label("No cards match these filters." if not draft.is_empty() else "Choose a deck from the carousel, or create a new one.", 17, P.MUTED)
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		card_grid.add_child(empty)
 	if append_from == 0 and not keep_scroll: card_scroll.scroll_vertical = 0
+	if grid_motion != null: grid_motion.kill()
+	card_grid.modulate.a = 1.0
+	if not keep_scroll and is_visible_in_tree():
+		card_grid.modulate.a = 0.62
+		grid_motion = create_tween().set_trans(Tween.TRANS_SINE)
+		grid_motion.tween_property(card_grid, "modulate:a", 1.0, 0.16)
 	images.prioritize(entries)
 	_resize.call_deferred()
 	if keep_scroll: _restore_card_scroll(scroll_position, card_render_generation)
@@ -713,6 +773,11 @@ func _changed(refresh: bool = true, keep_scroll: bool = false) -> void:
 	validated_revision = -1
 	validating_revision = -1
 	validation_timer.start()
+	var count := 0
+	for section in ["Main", "Commander"]:
+		for card in draft.get("sections", {}).get(section, []):
+			count += int(card.quantity)
+	count_label.text = "%d / 100" % count
 	if refresh: _refresh_cards(keep_scroll)
 	_update_draft_cover()
 	_controls()
@@ -771,7 +836,9 @@ func _controls() -> void:
 	validation_reason.text = str(draft.get("validation", "")) if validation_reason.visible else ""
 	validation_reason.tooltip_text = validation_reason.text
 	catalog_button.disabled = locked or not online or draft.is_empty()
-	card_grid.modulate.a = 0.45 if loading_deck else 1.0
+	if draft.is_empty(): catalog_panel.hide()
+	if is_instance_valid(card_search): card_search.set_add_enabled(not catalog_button.disabled)
+	card_scroll.modulate.a = 0.45 if loading_deck else 1.0
 	save_button.disabled = locked or not online or draft.is_empty() or not (dirty or read_only) or draft.get("name", "").strip_edges().is_empty()
 	name_edit.editable = not draft.is_empty() and not locked
 	undo_button.disabled = history.is_empty() or locked
@@ -810,9 +877,9 @@ func _switch_to(callback: Callable) -> void:
 	body.add_child(message)
 	var actions := HBoxContainer.new()
 	body.add_child(actions)
-	switch_cancel_button = _button("Keep editing", func(): _cancel_switch(); overlay.hide())
+	switch_cancel_button = _button("Keep editing", func(): _cancel_switch(); _dismiss_dialog())
 	actions.add_child(switch_cancel_button)
-	actions.add_child(_button("Discard changes", func(): pending_switch = false; overlay.hide(); callback.call(), true))
+	actions.add_child(_button("Discard changes", func(): pending_switch = false; _dismiss_dialog(); callback.call(), true))
 
 func _cancel_switch() -> void:
 	if new_slot_active:
@@ -826,14 +893,20 @@ func _cancel_switch() -> void:
 func close_transient_ui() -> void:
 	if carousel != null: carousel.close_color_menu()
 	_cancel_switch()
-	overlay.hide()
+	_dismiss_dialog(true)
 	context_menu.hide()
 	for child in get_children():
 		if child is Window: child.hide()
 
 func _dialog(title: String, width: int = 820, height: int = 650) -> VBoxContainer:
+	if modal_motion != null: modal_motion.kill()
+	if artwork_motion != null: artwork_motion.kill()
+	closing_dialog = false
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	artwork_mode = false
+	var background_alpha := maxf(0.25, overlay.modulate.a) if overlay.visible else 0.0
 	_clear(overlay)
+	overlay.modulate.a = background_alpha
 	overlay.show()
 	dialog = PanelContainer.new()
 	P.style_popup(dialog, 25)
@@ -846,6 +919,15 @@ func _dialog(title: String, width: int = 820, height: int = 650) -> VBoxContaine
 	dialog.offset_top = -dialog_size.y / 2
 	dialog.offset_bottom = dialog_size.y / 2
 	overlay.add_child(dialog)
+	var panel := dialog
+	panel.pivot_offset = dialog_size * 0.5
+	panel.resized.connect(func(): panel.pivot_offset = panel.size * 0.5)
+	panel.scale = Vector2.ONE * 0.975
+	panel.modulate.a = 0.0
+	modal_motion = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	modal_motion.tween_property(overlay, "modulate:a", 1.0, 0.20)
+	modal_motion.tween_property(panel, "modulate:a", 1.0, 0.20)
+	modal_motion.tween_property(panel, "scale", Vector2.ONE, 0.24)
 	var body := VBoxContainer.new()
 	body.add_theme_constant_override("separation", 13)
 	dialog.add_child(body)
@@ -854,7 +936,7 @@ func _dialog(title: String, width: int = 820, height: int = 650) -> VBoxContaine
 	top.add_child(_label(title, 23, Color.WHITE))
 	_spacer(top)
 	top.add_child(_button("×", func():
-		if not busy: _cancel_switch(); overlay.hide()))
+		if not busy: _cancel_switch(); _dismiss_dialog()))
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -864,6 +946,25 @@ func _dialog(title: String, width: int = 820, height: int = 650) -> VBoxContaine
 	dialog_body.add_theme_constant_override("separation", 12)
 	scroll.add_child(dialog_body)
 	return dialog_body
+
+func _dismiss_dialog(immediate := false) -> void:
+	if overlay == null or not overlay.visible: return
+	if closing_dialog and not immediate: return
+	if modal_motion != null: modal_motion.kill()
+	if immediate:
+		closing_dialog = false
+		overlay.hide()
+		return
+	closing_dialog = true
+	var focus := get_viewport().gui_get_focus_owner()
+	if is_instance_valid(focus) and overlay.is_ancestor_of(focus): focus.release_focus()
+	dialog.process_mode = Node.PROCESS_MODE_DISABLED
+	modal_motion = create_tween().set_parallel().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	modal_motion.tween_property(overlay, "modulate:a", 0.0, 0.17)
+	modal_motion.tween_property(dialog, "scale", Vector2.ONE * 0.98, 0.17)
+	modal_motion.chain().tween_callback(func():
+		closing_dialog = false
+		overlay.hide())
 
 func _show_import() -> void:
 	if busy: return
@@ -883,7 +984,7 @@ func _show_import() -> void:
 	create_row.add_child(_button("+ Blank deck", func():
 		var name := import_name.text.strip_edges()
 		var blank := {"id": "", "version": "", "name": name if not name.is_empty() else "Untitled deck", "sections": {"Commander": [], "Main": [], "Sideboard": []}}
-		_switch_to(func(): _load_deck(blank); dirty = true; _controls(); overlay.hide(); _set_mode(true); _validate()), true))
+		_switch_to(func(): _load_deck(blank); dirty = true; _controls(); _dismiss_dialog(); _set_mode(true); _validate()), true))
 	var duplicate := _button("Duplicate selected deck", func():
 		var copy := draft.duplicate(true)
 		copy.sourceId = draft.get("id", "") if not draft.get("id", "").is_empty() else draft.get("sourceId", "")
@@ -895,7 +996,7 @@ func _show_import() -> void:
 		_load_deck(copy)
 		dirty = true
 		_controls()
-		overlay.hide())
+		_dismiss_dialog())
 	duplicate.disabled = draft.is_empty()
 	create_row.add_child(duplicate)
 	body.add_child(HSeparator.new())
@@ -1013,17 +1114,17 @@ func _commit_import() -> void:
 					else: matching[0].quantity += card.quantity
 	dirty = true
 	_changed()
-	overlay.hide()
+	_dismiss_dialog()
 	_set_mode(false)
 	_validate()
 
 func _show_actions() -> void:
 	var body := _dialog("DECK ACTIONS", 560, 420)
 	body.add_child(_button("Create / import / duplicate…", _show_import, true))
-	var copy := _button("Copy deck list to clipboard", func(): _request("export", {"deck": draft, "format": "text"}, {"clipboard": true}); overlay.hide())
+	var copy := _button("Copy deck list to clipboard", func(): _request("export", {"deck": draft, "format": "text"}, {"clipboard": true}); _dismiss_dialog())
 	copy.disabled = draft.is_empty()
 	body.add_child(copy)
-	var export_button := _button("Export Forge deck file…", func(): _request("export", {"deck": draft}); overlay.hide())
+	var export_button := _button("Export Forge deck file…", func(): _request("export", {"deck": draft}); _dismiss_dialog())
 	export_button.disabled = draft.is_empty()
 	body.add_child(export_button)
 	delete_button = _button("Delete deck…", _show_delete)
@@ -1040,7 +1141,7 @@ func _show_delete() -> void:
 	body.add_child(explanation)
 	var delete_id: String = draft.id
 	var delete_version: String = draft.version
-	var keep := _button("Keep deck", func(): overlay.hide())
+	var keep := _button("Keep deck", func(): _dismiss_dialog())
 	body.add_child(keep)
 	delete_button = _button("Delete deck", func():
 		if busy: return
@@ -1053,14 +1154,32 @@ func _show_delete() -> void:
 
 func _show_card_search() -> void:
 	if busy or loading_deck or draft.is_empty(): return
-	var body := _dialog("ADD CARDS", 720, 620)
-	card_search = preload("res://scripts/library/CardSearch.gd").new()
-	card_search.api = api
-	card_search.images = images
-	card_search.ink = Color("304a55").lerp(Color("d5e6e3"), darkness)
-	card_search.card_added.connect(func(card, section): _adjust(card, section, 1, true))
-	card_search.closed.connect(func(): overlay.hide(); _refresh_cards())
-	body.add_child(card_search)
+	if not is_instance_valid(card_search):
+		card_search = preload("res://scripts/library/CardSearch.gd").new()
+		card_search.api = api
+		card_search.images = images
+		card_search.card_added.connect(func(card, section): _adjust(card, section, 1, true))
+		card_search.closed.connect(func(): _set_mode(false))
+		card_search.results_changed.connect(_style_catalog)
+		catalog_panel.add_child(card_search)
+	catalog_panel.show()
+	catalog_panel.process_mode = Node.PROCESS_MODE_INHERIT
+	if catalog_motion != null: catalog_motion.kill()
+	catalog_panel.modulate.a = 0.25
+	catalog_motion = create_tween().set_trans(Tween.TRANS_SINE)
+	catalog_motion.tween_property(catalog_panel, "modulate:a", 1.0, 0.18)
+	_style_catalog()
+	_resize()
+	_controls()
+	card_search.query.grab_focus.call_deferred()
+
+func _style_catalog() -> void:
+	var ink := Color("304a55").lerp(Color("d5e6e3"), darkness)
+	var muted := Color("58707a").lerp(Color("a5bdb8"), darkness)
+	var fill := Color("e4e9ea").lerp(Color("273337"), darkness)
+	var edge := Color("b4c1c7").lerp(Color("63787a"), darkness)
+	catalog_panel.add_theme_stylebox_override("panel", P.box(Color(fill, 0.82), edge, 6, 12))
+	_style_workbench(card_search, ink, muted, fill, edge)
 
 func _inspect(card: Dictionary) -> void:
 	if busy or loading_deck: return
@@ -1132,7 +1251,7 @@ func _adjust(card: Dictionary, section: String, delta: int, keep_open: bool = fa
 	if draft.is_empty() or busy or loading_deck: return
 	if section == "Commander" and delta > 0:
 		_assign_commander(card)
-		if not keep_open: overlay.hide()
+		if not keep_open: _dismiss_dialog()
 		return
 	_record()
 	if not draft.sections.has(section): draft.sections[section] = []
@@ -1146,14 +1265,14 @@ func _adjust(card: Dictionary, section: String, delta: int, keep_open: bool = fa
 	elif not matching.is_empty():
 		matching[0].quantity += delta
 		if matching[0].quantity <= 0: entries.erase(matching[0])
-	_changed()
-	if not keep_open: overlay.hide()
+	_changed(true, keep_open)
+	if not keep_open: _dismiss_dialog()
 
 func _move_card(card: Dictionary, section: String) -> void:
 	if busy or loading_deck: return
 	if section == "Commander":
 		_assign_commander(card)
-		overlay.hide()
+		_dismiss_dialog()
 		return
 	_record()
 	var entries: Array = draft.sections[card.section]
@@ -1166,7 +1285,7 @@ func _move_card(card: Dictionary, section: String) -> void:
 	if duplicates.is_empty(): draft.sections[section].append(entry)
 	else: duplicates[0].quantity += entry.quantity
 	_changed()
-	overlay.hide()
+	_dismiss_dialog()
 
 func _assign_commander(card: Dictionary, second: bool = false) -> void:
 	if busy or loading_deck or draft.is_empty(): return
@@ -1238,10 +1357,10 @@ func _style_workbench(node: Node, ink: Color, muted: Color, fill: Color, edge: C
 		return
 	if node is Label:
 		node.add_theme_color_override("font_color", ink if node.get_theme_font_size("font_size") >= 17 else muted)
-		node.add_theme_font_override("font", get_theme_default_font())
+		if node != stats_label: node.add_theme_font_override("font", get_theme_default_font())
 	elif node is Button:
 		var accent: bool = node.get_meta("workbench_accent", false)
-		if node in [deck_button, catalog_button]: accent = (node == catalog_button) == catalog_mode
+		if node in [deck_button, catalog_button]: accent = (node == catalog_button) == catalog_panel.visible
 		for state in ["normal", "hover", "pressed", "disabled", "focus"]:
 			node.add_theme_stylebox_override(state, P.box(Color("127d85") if accent else (fill.lightened(0.08) if state == "hover" else fill), edge, 5, 8))
 			node.add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color", Color.WHITE if accent else ink)
@@ -1306,6 +1425,7 @@ func _request_printings(card: Dictionary, gallery: bool = false) -> void:
 	_request("printings", {"name": card.name}, {"key": card.key, "name": card.name, "art_gallery": gallery})
 
 func _render_artwork() -> void:
+	if artwork_motion != null: artwork_motion.kill()
 	_clear(dialog_body)
 	var grid := GridContainer.new()
 	grid.columns = maxi(2, int((dialog.size.x-70)/180))
@@ -1318,7 +1438,7 @@ func _render_artwork() -> void:
 		var tile := Tile.new()
 		tile.images = images
 		tile.card = printing
-		tile.custom_minimum_size = Vector2(164, 258)
+		tile.custom_minimum_size = Vector2(164, 268)
 		tile.ink = Color("304a55").lerp(Color("d5e6e3"), darkness)
 		# Keep the modal in place until the selecting click has finished routing.
 		tile.choose_on_release = true
@@ -1344,14 +1464,17 @@ func _render_artwork() -> void:
 		all_copies.button_pressed = apply_art_to_all
 		all_copies.toggled.connect(func(on): apply_art_to_all = on)
 		pages.add_child(all_copies)
+	grid.modulate.a = 0.42
+	artwork_motion = create_tween().set_trans(Tween.TRANS_SINE)
+	artwork_motion.tween_property(grid, "modulate:a", 1.0, 0.17)
 
 func _choose_artwork(selected: Dictionary) -> void:
-	if not overlay.visible or not artwork_mode or busy or loading_deck: return
+	if not overlay.visible or closing_dialog or not artwork_mode or busy or loading_deck: return
 	if catalog_mode: _inspect(selected)
 	else:
 		_replace_printing(selected)
 		artwork_mode = false
-		overlay.hide()
+		_dismiss_dialog()
 
 func _replace_printing(value: Dictionary) -> void:
 	var printing := value.duplicate(true)
@@ -1390,7 +1513,7 @@ func _replace_printing(value: Dictionary) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not is_visible_in_tree(): return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE and overlay.visible and not busy: _cancel_switch(); overlay.hide(); get_viewport().set_input_as_handled()
+		if event.keycode == KEY_ESCAPE and overlay.visible and not busy: _cancel_switch(); _dismiss_dialog(); get_viewport().set_input_as_handled()
 		if event.ctrl_pressed and event.keycode == KEY_S and not save_button.disabled: _save(); get_viewport().set_input_as_handled()
 
 func _close_requested() -> void:

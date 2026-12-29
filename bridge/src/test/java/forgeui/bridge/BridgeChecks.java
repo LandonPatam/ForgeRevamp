@@ -29,6 +29,7 @@ public final class BridgeChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        autoSaveChecks();
         String accented = "1 Troll of Khazad-d\u00fbm|LTR|[111]\r\n1 Nazg\u00fbl\r\n1 Lothl\u00f3rien Revealed\r\n1 Minsc & Boo, Timeless Heroes\r\n";
         check(DeckFiles.decode(accented.getBytes(java.nio.charset.StandardCharsets.UTF_8)).equals(accented), "UTF-8 deck names preserve accents");
         check(DeckFiles.decode(accented.getBytes(java.nio.charset.Charset.forName("windows-1252"))).equals(accented), "Legacy Windows decks preserve accents instead of replacement glyphs");
@@ -267,6 +268,70 @@ public final class BridgeChecks {
         JsonObject value = events.poll(3, TimeUnit.SECONDS);
         check(value != null && value.get("type").getAsString().equals(type), "Missing " + type + " event");
         return value;
+    }
+
+    private static void autoSaveChecks() throws Exception {
+        var dir = java.nio.file.Files.createTempDirectory("forgeui-history-");
+        var keys = List.of("a".repeat(64));
+        var manual = SaveDiskStore.file(dir, keys);
+        var board = new SaveDisk(1, List.of("Host", "Friend"), "activeplayer=p1\n", List.of());
+        var game = new LiveSaveDisk(board, List.of(0, 1), 0, List.of(), List.of(1, 1));
+        java.util.function.IntFunction<SaveDiskStore> disk = turn ->
+                new SaveDiskStore(1, 1000L + turn, turn, keys, game);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var completed = new Semaphore(0);
+        var verified = new CopyOnWriteArrayList<Integer>();
+        var writer = new DiskWriter(manual, 3, 3, (save, file) -> {
+            if (save.turn() == 1) {
+                started.countDown();
+                if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("Blocked verifier");
+            }
+            if (save.turn() == 10) throw new java.io.IOException("Simulated verification failure");
+            verified.add(save.turn());
+            java.nio.file.Files.writeString(file, new Gson().toJson(save));
+        }, completed::release);
+        try {
+            var off = new DiskWriter(manual, 1, 0, (s, f) -> {}, () -> {});
+            check(!off.due(1) && !off.due(100), "Disabled autosave never captures");
+            off.close();
+            check(writer.due(1), "First safe turn starts the rotation");
+            writer.automatic(disk.apply(1));
+            check(started.await(5, TimeUnit.SECONDS), "Background job starts");
+            check(!writer.due(1) && !writer.due(3) && writer.due(4), "One capture per full rotation");
+            writer.automatic(disk.apply(4));
+            writer.automatic(disk.apply(7));
+            release.countDown();
+            check(completed.tryAcquire(2, 5, TimeUnit.SECONDS) && verified.equals(List.of(1,7)),
+                    "Slow verifier keeps only the latest waiting turn");
+            writer.automatic(disk.apply(10));
+            check(completed.tryAcquire(5, TimeUnit.SECONDS) && writer.due(11) && writer.verifiedTurn == 7,
+                    "Failed verification retries without replacing the last good turn");
+            var done = new CompletableFuture<Boolean>();
+            writer.manual(disk.apply(9), done::complete);
+            check(done.get(5, TimeUnit.SECONDS), "Manual saves still work after a failed autosave");
+            for (int t : List.of(11,14,17,20)) {
+                writer.automatic(disk.apply(t));
+                check(completed.tryAcquire(5, TimeUnit.SECONDS), "Autosave finishes");
+            }
+            writer.manual(disk.apply(9), ok -> completed.release());
+            check(completed.tryAcquire(5, TimeUnit.SECONDS), "History pruning finishes");
+            check(DiskHistory.list(manual).stream().map(e -> e.disk().turn()).toList().equals(List.of(20,17,14,9)),
+                    "Rolling history preserves the manual save");
+            DiskHistory.prune(manual,1);
+            java.nio.file.Files.writeString(DiskHistory.automatic(manual, 1021), "broken");
+            var catalog = DiskHistory.catalog(manual);
+            check(catalog.getAsJsonArray("choices").size() == 2 && catalog.get("id").getAsString().equals("auto-1020"),
+                    "A corrupt newer file cannot hide verified choices");
+            check(!catalog.toString().contains(keys.get(0)) && !catalog.toString().contains("activeplayer"),
+                    "History UI receives no private board or key material");
+        } finally {
+            writer.close();
+            try (var files = java.nio.file.Files.list(dir)) {
+                for (var file : files.toList()) java.nio.file.Files.delete(file);
+            }
+            java.nio.file.Files.delete(dir);
+        }
     }
 
     private static void targetedEffects() {

@@ -236,6 +236,18 @@ func _process(_delta: float) -> void:
 	socket.poll()
 	var state := socket.get_ready_state()
 	if state == WebSocketPeer.STATE_OPEN and role == "connecting" and not join_message.is_empty():
+		# A separate random seat key per host. Never reuse live reconnect tokens.
+		var keys := ConfigFile.new()
+		var path := "user://save-disk-keys.cfg"
+		var loaded := keys.load(path)
+		if loaded in [OK, ERR_FILE_NOT_FOUND]:
+			var site := ("%s:%d" % [server_host.to_lower(), server_port]).sha256_text()
+			var key := str(keys.get_value("hosts", site, ""))
+			if key.is_empty():
+				key = Crypto.new().generate_random_bytes(32).hex_encode()
+				keys.set_value("hosts", site, key)
+				if keys.save(path) != OK: key = ""
+			if not key.is_empty(): join_message.diskKey = key
 		socket.send_text(JSON.stringify(join_message))
 		join_message = {}
 	# The host closes the lobby right after sending "start", so read before reacting to a close.

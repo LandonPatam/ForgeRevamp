@@ -132,7 +132,10 @@ func run(table: Control) -> void:
 	ui.redo_button.pressed.emit()
 	if not check(ui.draft.sections.Main.filter(func(card): return card.name == "Sol Ring")[0].quantity == 2, "Redo quantity"): return
 	ui._set_mode(true)
-	if not check(ui.overlay.visible and ui.card_search.results.is_empty() and not ui.catalog_mode and ui.shown_cards.any(func(card): return card.name == "Sol Ring"), "Add Cards opens an empty search popup while retaining the deck grid"): return
+	if not check(ui.catalog_panel.visible and not ui.overlay.visible and ui.card_search.results.is_empty() and ui.shown_cards.any(func(card): return card.name == "Sol Ring"), "Add Cards opens beside the live deck without a modal"): return
+	await ui.get_tree().process_frame
+	await ui.get_tree().process_frame
+	if not check(ui.catalog_panel.get_global_rect().end.x < ui.card_scroll.global_position.x, "Catalog and draft occupy separate columns"): return
 	for query in ["TChalla", "t’challa", "T Challa"]:
 		ui.card_search.query.text = query
 		ui.card_search._search()
@@ -155,9 +158,10 @@ func run(table: Control) -> void:
 	if not await until(func(): return ui.card_search.results.any(func(card): return card.name == "Sol Ring"), "popup card search"): return
 	await capture("library-catalog")
 	ui.card_search.results_box.get_child(0).get_child(2).pressed.emit()
-	if not check(ui.overlay.visible and ui.draft.sections.Main.filter(func(card): return card.name == "Sol Ring").reduce(func(count, card): return count + card.quantity, 0) == 3, "Search adds a card without closing the popup or replacing the deck view"): return
+	if not check(ui.catalog_panel.visible and not ui.overlay.visible and ui.draft.sections.Main.filter(func(card): return card.name == "Sol Ring").reduce(func(count, card): return count + card.quantity, 0) == 3, "Search adds a card without closing the catalog or replacing the deck view"): return
+	if not check(ui.count_label.text == "5 / 100", "The count updates before Forge returns validation"): return
 	ui.card_search.done.pressed.emit()
-	if not check(not ui.overlay.visible and not ui.catalog_mode, "Done clearly returns to the deck"): return
+	if not await until(func(): return not ui.catalog_panel.visible and not ui.overlay.visible, "Hide restores the full-width deck grid"): return
 	ui._undo()
 	var catalog: Dictionary = await call_api("catalog", {"query": ""})
 	if not check(int(catalog.get("total", 0)) > 30000, "Catalog must expose the full Forge card database"): return
@@ -167,12 +171,24 @@ func run(table: Control) -> void:
 	long_deck.sections.Main = catalog.cards.duplicate(true)
 	ui._load_deck(long_deck)
 	if not check(ui.shown_cards.size() > 60 and ui.card_grid.get_child_count() == ui.shown_cards.size(), "Decks show every card without page navigation"): return
+	var mixed_deck: Dictionary = current_deck.duplicate(true)
+	mixed_deck.sections.Main.clear()
+	for fixture in [["Forest fixture", "Basic Land — Forest", 0], ["Ring fixture", "Artifact", 1], ["Bear fixture", "Creature — Bear", 2], ["Land creature fixture", "Land Creature — Forest Dryad", 0]]:
+		var card: Dictionary = catalog.cards[0].duplicate(true)
+		card.name = fixture[0]
+		card.typeLine = fixture[1]
+		card.manaValue = fixture[2]
+		card.quantity = 1
+		mixed_deck.sections.Main.append(card)
+	ui._load_deck(mixed_deck)
+	if not check(ui.shown_cards[0].commander and ui.shown_cards.slice(1).map(func(card): return card.name) == ["Bear fixture", "Ring fixture", "Forest fixture", "Land creature fixture"], "Commander stays pinned, creatures precede other spells and every land sorts last"): return
 	ui._load_deck(current_deck)
 	ui.dirty = true
 	var printings: Dictionary = await call_api("printings", {"name": "Sol Ring"})
 	if not check(printings.cards.size() > 5, "All available printings are accessible"): return
 	ui._set_mode(false)
-	ui.density_slider.value = 4
+	# The shorter strip makes a sparse four-column fixture fit without scrolling.
+	ui.density_slider.value = 2
 	for frame in range(3): await ui.get_tree().process_frame
 	var ring_entry: Dictionary = ui.shown_cards.filter(func(card): return card.name == "Sol Ring")[0]
 	ui._inspect(ring_entry)
@@ -210,7 +226,7 @@ func run(table: Control) -> void:
 	var artwork_scroll: int = ui.card_scroll.scroll_vertical
 	var artwork_tile: Control = ui.dialog_body.get_child(0).get_children().filter(func(group): return group.get_child(0).card.key == alternative.key)[0].get_child(0)
 	artwork_tile.chosen.emit(alternative)
-	for frame in range(3): await ui.get_tree().process_frame
+	if not await until(func(): return not ui.overlay.visible, "Artwork gallery finishes dismissing"): return
 	if not check(not ui.overlay.visible and artwork_scroll > 0 and ui.card_scroll.scroll_vertical == artwork_scroll, "Choosing artwork closes the gallery and returns to the same deck scroll position"): return
 	if not check(ui.draft.sections.Main.any(func(card): return card.key == alternative.key and card.quantity == 2), "Artwork gallery preserves quantities and section"): return
 	ui._undo()
@@ -319,7 +335,7 @@ func run(table: Control) -> void:
 	if not check(ui.overlay.visible, "Deleting a saved deck requires its named confirmation"): return
 	await capture("library-delete-deck")
 	ui.dialog_body.get_child(1).pressed.emit()
-	if not check(not ui.overlay.visible and FileAccess.file_exists(fixture.path_join(copied.id)), "Canceling deletion keeps the native deck intact"): return
+	if not await until(func(): return not ui.overlay.visible and FileAccess.file_exists(fixture.path_join(copied.id)), "Canceling deletion keeps the native deck intact"): return
 	ui._show_delete()
 	ui.delete_button.pressed.emit()
 	if not await until(func(): return not ui.busy and not ui.loading_deck and not ui.draft.is_empty() and ui.draft.id != copied.id and not ui.decks.any(func(deck): return deck.id == copied.id), "delete the deck and select a remaining deck"): return

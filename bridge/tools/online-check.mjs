@@ -178,6 +178,92 @@ try {
   const {deckData, version} = await call('lobby.deckText', {id: deck.id});
   check(version === 5, 'Lobby portrait changes use online protocol version 5');
   const joinMessage = (name, extra = {}) => ({type: 'join', version, name, avatar: 0, portrait: '', deckData, ...extra});
+  if (process.argv.includes('--save-disk')) {
+    await call('lobby.config', {config:{human,bots:[]}});
+    const data = await call('lobby.deckText',{id:priorityDeck.id});
+    const state = m => m.type === 'state' && m.players?.length === 3;
+    async function launch(order, resume) {
+      const guests = [];
+      for (const n of order) {
+        const peer = await open(onlineUrl);
+        peer.send(joinMessage('Friend ' + n, {deckData:data.deckData,diskKey:String(n).repeat(64)}));
+        const roster = await peer.wait(m => m.type === 'lobby');
+        assert.ok(!JSON.stringify(roster).includes('diskKey'));
+        guests.push(peer);
+      }
+      for (const peer of guests) peer.send({type:'ready',ready:true});
+      await guests[0].wait(m => m.type === 'lobby' && m.roster.filter(p => p.ready).length === 2);
+      await call('lobby.ready',{ready:true});
+      const disk = await call('match.disk',{owner});
+      assert.equal(!!disk.saved,resume);
+      if (resume) {
+        check(disk.choices.length === 2 && disk.choices.some(d => !d.automatic) &&
+          disk.choices.some(d => d.automatic && d.turn === 1 && d.player),
+          'One independent automatic recovery point and one manual disk survive restart');
+      }
+      await call('match.start',{owner,id:priorityDeck.id,launchKey:'save-disk-launch-' + resume,
+        resumeDisk:disk.choices.find(d => d.automatic)?.id || '',setup:{human,bots:[],autosave:resume?'off':'turn'}});
+      let status;
+      for (let i=0;i<400;i++) {
+        status = await call('match.status',{owner});
+        if (status.state === 'failed') throw Error(status.error);
+        if (status.state === 'ready') break;
+        await pause(300);
+      }
+      const peers = [await open(status.url)];
+      for (const guest of guests) {
+        const start = await guest.wait(m => m.type === 'start');
+        const peer = await open(onlineUrl);
+        peer.send({type:'auth',token:start.token});
+        peers.push(peer);
+      }
+      await Promise.all(peers.map(p => p.wait(state)));
+      return {peers,session:status.session};
+    }
+    async function diskCommand(p,type) {
+      for (let i=0;i<20;i++) {
+        const s = p.messages.findLast(state), requestId = 'disk-' + (++driven);
+        p.send({type,requestId,protocolVersion:2,sessionId:s.sessionId,revision:s.revision});
+        const result = await p.wait(m => m.requestId === requestId);
+        if (result.code === 'stale_state') { await pause(150); continue; }
+        assert.equal(result.type,'ack',result.message);
+        return;
+      }
+      throw Error('Unstable disk request');
+    }
+    const live = await launch([1,2],false);
+    for (let i=0;i<300;i++) {
+      if (live.peers.some(p => {
+        const s = p.messages.findLast(state);
+        return s.prompt.inputKind === 'InputPassPriority' && s.game.phaseKey === 'MAIN1' && !s.pendingDraws?.length;
+      })) break;
+      live.peers.forEach(step);
+      await pause(120);
+    }
+    await pause(600);
+    const active = live.peers.find(p => p.messages.findLast(state).prompt.inputKind === 'InputPassPriority');
+    const main = active.messages.findLast(state);
+    const land = main.players.find(p => p.id === main.me).zones.Hand[0];
+    active.send({type:'action', action:'card', id:land.id, requestId:'play-land', protocolVersion:2,
+      sessionId:main.sessionId,revision:main.revision});
+    await active.wait(m => state(m) && m.players.find(p => p.id === m.me).zones.Battlefield.length === 1);
+    check(live.peers.every(p => !p.messages.some(m => m.diskStatus)), 'A land can be played during background verification');
+    await pause(600);
+    await diskCommand(live.peers[0],'diskSave');
+    const verified = await live.peers[0].wait(m => m.diskStatus === 'saved' || m.diskError, 'verification',260000);
+    check(!verified.diskError,'Independent engine verified the new disk');
+    await call('match.stop',{owner,session:live.session});
+    const loaded = await launch([2,1],true);
+    for (const [i,p] of loaded.peers.entries()) {
+      const s = p.messages.findLast(state);
+      assert.equal(s.diskStatus,'waiting');
+      assert.ok(s.players.every(p => !p.zones.Battlefield.length), 'The selected autosave precedes the land play');
+      assert.equal(s.players.find(x => x.id === s.me).name, ['Host Player','Friend 2','Friend 1'][i]);
+      await diskCommand(p,'diskReady');
+    }
+    check(await drive(loaded.peers,2),'Reversed lobby order restores the right players and advances to turn two');
+    await call('match.stop',{owner,session:loaded.session});
+  } else {
   const wrongBuild = await open(onlineUrl);
   wrongBuild.send(joinMessage('Old build', {version: 999}));
   check((await wrongBuild.wait(m => m.type === 'rejected', 'version rejection')).message.includes('same build'), 'A mismatched build is told plainly');
@@ -537,6 +623,7 @@ try {
   check((await call('lobby.status')).hosting === false, 'Losing the host application closes its lobby');
 
   console.log(`\nonline-check: ${passed} checks passed`);
+  }
 } catch (error) {
   console.error(`\nonline-check FAILED after ${passed} checks: ${error.message}\n--- service log tail ---\n${tail}\n${existsSync(join(fixture, 'service.log')) ? readFileSync(join(fixture, 'service.log'), 'utf8').slice(-6000) : ''}`);
   process.exitCode = 1;

@@ -1,5 +1,11 @@
 extends RefCounted
 
+class DiskTable extends Control:
+	var snapshot: Dictionary = {}
+	var sent := ""
+	func _intent(action: String) -> void:
+		sent = action
+
 ## Online lobby ready screen: who is ready, who we wait for, from the host's and a joiner's view.
 func run(ui: Control, directory: String = "") -> void:
 	var net = preload("res://scripts/app/OnlineSession.gd").new()
@@ -37,5 +43,66 @@ func run(ui: Control, directory: String = "") -> void:
 	console.set_party(party, false)
 	assert(not console.lobby_ready, "Not ready keeps the normal disk dashboard")
 	backdrop.queue_free()
+	var app = load("res://scripts/app/Application.gd").new()
+	var dialog := preload("res://scripts/app/GameConfirm.gd").new()
+	dialog.save_info = {"turn":12, "players":3, "saved":"1798400000000"}
+	dialog.save_info.choices = [
+		{"id":"1798400000000", "automatic":false, "turn":12, "saved":"1798400000000", "player":"One"},
+		{"id":"auto-1798300000000", "automatic":true, "turn":9, "saved":"1798300000000", "player":"Two"}]
+	ui.add_child(dialog)
+	dialog.popup_centered()
+	await ui.get_tree().process_frame
+	var floppy = dialog.message.get_parent().get_child(0)
+	assert("SAVE DISK" in floppy.printed.text and not floppy.end_button.visible)
+	assert(floppy.state_lines[1].text == "3 PLAYERS")
+	var picker: OptionButton = dialog.find_child("RecoveryPoints", true, false)
+	picker.item_selected.emit(1)
+	assert(dialog.save_info.id == "auto-1798300000000" and dialog.heading.text == "Resume turn 9?")
+	assert("AUTOSAVE" in floppy.printed.text and floppy.state_lines[0].text == "TURN 9")
+	picker.item_selected.emit(0)
+	assert(dialog.save_info.id == "1798400000000" and "SAVE DISK" in floppy.printed.text)
+	dialog.queue_free()
+	var table := DiskTable.new()
+	ui.add_child(table)
+	app.game = table
+	app.save_button = Button.new()
+	table.add_child(app.save_button)
+	table.snapshot = {"diskStatus":"waiting", "diskReady":1, "diskSeats":3, "diskMeReady":false,
+		"game":{"turn":12}, "connectionReady":true}
+	app._disk_state(table.snapshot)
+	assert(app.save_prompt.visible and "1 / 3" in app.save_prompt.message.text and not app.save_prompt.allow_escape)
+	app.save_prompt.ok.pressed.emit()
+	assert(table.sent == "diskReady")
+	table.snapshot.diskMeReady = true
+	app._disk_state(table.snapshot)
+	assert(app.save_prompt.ok.disabled)
+	table.snapshot.diskStatus = "verifying"
+	app._disk_state(table.snapshot)
+	assert(not app.save_prompt.cancel.visible and app.save_prompt.ok.disabled)
+	table.snapshot.diskStatus = "saved"
+	app._disk_state(table.snapshot)
+	app.save_prompt.cancel.pressed.emit()
+	assert(table.sent == "diskCancel")
+	app._disk_state({"canSaveDisk":true, "connectionReady":true})
+	assert(app.save_prompt == null and app.save_button.visible and not app.save_button.disabled)
+	table.queue_free()
+	app.free()
+	var settings := preload("res://scripts/app/MatchSettings.gd").new()
+	settings.value = preload("res://scripts/app/MatchPreferences.gd").defaults()
+	settings.size = Vector2(1280, 720)
+	ui.add_child(settings)
+	await ui.get_tree().process_frame
+	var frequency: OptionButton = settings.find_child("AutosaveFrequency", true, false)
+	var history: OptionButton = settings.find_child("AutosaveHistory", true, false)
+	assert(frequency.selected == 1 and history.selected == 1)
+	assert(history.get_global_rect().end.x <= settings.get_global_rect().end.x)
+	frequency.item_selected.emit(0)
+	assert(history.disabled and settings.value.autosave == "off")
+	frequency.item_selected.emit(2)
+	history.item_selected.emit(2)
+	assert(not history.disabled and settings.value.autosave == "rotation" and settings.value.autosaveKeep == 5)
+	settings.queue_free()
+	print("PASS: autosave defaults, frequency, history and manual disk selection")
+	print("PASS: Save Disk ready gate, verification lock and continue playing")
 	await ui.get_tree().process_frame
 	print("PASS: online ready screen lists ready seats, waiting players and open seats for host and joiner")

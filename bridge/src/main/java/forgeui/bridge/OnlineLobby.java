@@ -42,7 +42,7 @@ final class OnlineLobby implements AutoCloseable {
     private static final int MAX_WAITING_CONNECTIONS = 16;
     private static final long START_DELIVERY_MILLIS = 2000;
 
-    private record Joined(int id, Channel channel, JsonObject profile, Path deckFile, String deckName, String commander) {}
+    private record Joined(int id, Channel channel, JsonObject profile, Path deckFile, String deckName, String commander, String diskKey) {}
 
     private final DeckLibrary library;
     private final Map<Channel, Joined> joined = new LinkedHashMap<>();
@@ -180,20 +180,33 @@ final class OnlineLobby implements AutoCloseable {
     /** How many remote players the match setup must account for. */
     synchronized int playerCount() { return server == null ? 0 : joined.size(); }
 
+    synchronized List<String> diskKeys() {
+        return joined.values().stream().map(Joined::diskKey).toList();
+    }
+
     /** Assign each joined player a seat token, tell them to connect, and free the port for the match process. */
-    void beginMatch(JsonObject setup) {
+    void beginMatch(JsonObject setup, List<String> expected, SaveDiskStore restore) {
         BridgeServer closing;
         List<Channel> leaving = new ArrayList<>();
         synchronized (this) {
+            BridgeProtocol.require(diskKeys().equals(expected), "The lobby changed. Ready up again.");
             if (server == null) return;
             requireReady();
             JsonArray remotes = new JsonArray();
             var random = new SecureRandom();
-            for (Joined player : joined.values()) {
+            var ordered = new ArrayList<>(joined.values());
+            if (restore != null) {
+                BridgeProtocol.require(expected.size() == restore.keys().size() && expected.containsAll(restore.keys()),
+                        "Reconnect the original players to resume");
+                ordered.sort(Comparator.comparingInt(p -> restore.keys().indexOf(p.diskKey())));
+                setup.getAsJsonObject("human").addProperty("name", restore.profile(0));
+            }
+            for (Joined player : ordered) {
                 byte[] bytes = new byte[32];
                 random.nextBytes(bytes);
                 String token = HexFormat.of().formatHex(bytes);
                 JsonObject remote = player.profile().deepCopy();
+                if (restore != null) remote.addProperty("name", restore.profile(remotes.size() + 1));
                 remote.addProperty("deckFile", player.deckFile().toString());
                 remote.addProperty("token", token);
                 remotes.add(remote);
@@ -443,7 +456,12 @@ final class OnlineLobby implements AutoCloseable {
             String commander = String.join(" / ", deck.getCommanders().stream().map(card -> card.getName()).toList());
             String name = deck.getName() == null || deck.getName().isBlank() ? commander : deck.getName();
             accepted = true;
-            return new Joined(id, channel, profile, file, name.length() > 80 ? name.substring(0, 80) : name, commander);
+            String key = joined.containsKey(channel) ? joined.get(channel).diskKey() : "";
+            String secret = DeckLibrary.string(message, "diskKey", "");
+            if (!joined.containsKey(channel) && secret.matches("[a-f0-9]{64}"))
+                key = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(secret.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+            return new Joined(id, channel, profile, file, name.length() > 80 ? name.substring(0, 80) : name, commander, key);
         } finally {
             if (!accepted) Files.deleteIfExists(file);
         }

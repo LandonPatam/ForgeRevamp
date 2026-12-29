@@ -32,6 +32,7 @@ var enabled := true
 var minimum_disk_height := 210.0
 var maximum_disk_height := 315.0
 var selection_lift := 0.20
+var editor_presentation := 0.0
 var looping := true
 var show_create := false
 var wheel_at := 0
@@ -204,7 +205,7 @@ func _process(delta: float) -> void:
 
 func _arrange() -> void:
 	var height := disk_height()
-	var spacing := height * 1.02
+	var spacing := slot_spacing()
 	_sync_copies(spacing)
 	for i in range(tiles.size()):
 		_place_mode_slot(tiles[i], _distance(i, cursor), height, spacing)
@@ -219,12 +220,14 @@ func _arrange() -> void:
 
 func _place(tile: Control, distance: float, height: float, spacing: float) -> void:
 	var closeness := exp(-distance * distance * 2.1)
-	var depth := lerpf(0.62, 1.0, closeness)
-	var bob := sin(elapsed * 1.35 + 0.4) * 4.0 * closeness
-	var center := Vector2(size.x * 0.5 + distance * spacing, size.y * 0.64 - closeness * size.y * selection_lift + bob)
+	var depth := lerpf(lerpf(0.62, 0.75, editor_presentation), 1.0, closeness)
+	var motion := 1.0 - editor_presentation
+	var bob := sin(elapsed * 1.35 + 0.4) * 4.0 * closeness * motion
+	var baseline := lerpf(0.64, 0.5, editor_presentation)
+	var center := Vector2(size.x * 0.5 + distance * spacing, size.y * (baseline - closeness * selection_lift) + bob)
 	tile.position = center - tile.size * 0.5
 	tile.scale = Vector2.ONE * depth * (height / tile.size.y)
-	tile.rotation = clampf(distance, -2, 2) * -0.055 + sin(elapsed * 0.9) * 0.016 * closeness
+	tile.rotation = (clampf(distance, -2, 2) * -0.055 + sin(elapsed * 0.9) * 0.016 * closeness) * motion
 	tile.z_index = 10 + int(closeness * 20)
 	tile.modulate = Color.WHITE.lerp(Color(0.83, 0.87, 0.9), 1.0 - closeness)
 	tile.visible = center.x > -height and center.x < size.x + height
@@ -256,6 +259,9 @@ func _sync_copies(spacing: float) -> void:
 
 func disk_height() -> float:
 	return clampf(size.y * 0.80, minimum_disk_height, maximum_disk_height)
+
+func slot_spacing() -> float:
+	return disk_height() * lerpf(1.02, 1.25, editor_presentation)
 
 func close_color_menu() -> void:
 	if color_menu != null: color_menu.hide()
@@ -381,7 +387,7 @@ func _carousel_input(event: InputEvent) -> void:
 		var shift: float = event.position.x - press_position.x
 		moved = moved or absf(shift) > 8
 		if moved:
-			cursor = press_cursor - shift / (disk_height() * 1.02)
+			cursor = press_cursor - shift / slot_spacing()
 			if not looping or decks.size() < 4: cursor = clampf(cursor, 0, maxi(0, decks.size() - 1))
 		accept_event()
 	elif event is InputEventPanGesture:

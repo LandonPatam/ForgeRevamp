@@ -329,6 +329,7 @@ func request_report(directory: String) -> bool:
 
 func send_intent(intent: Dictionary) -> void:
 	var action: String = intent.get("action", "")
+	if state.has("diskStatus") and action not in ["diskReady", "diskCancel", "refresh"]: return
 	if not state.is_empty() and not state.get("pendingDraws", []).is_empty() and not action in ["draw", "refresh", "phase_stop", "phase_stops", "answer"]:
 		draw_hint = true
 		_publish()
@@ -359,7 +360,9 @@ func send_intent(intent: Dictionary) -> void:
 	if prepaid_target >= 0 and state.asks.is_empty() and state.prompt.get("inputKind", "") in ["InputPassPriority", "InputPayManaOfCostPayment"] and not action in ["mana", "cancel", "answer", "phase_stop"]:
 		return # Finish/refund this cast before accepting another gameplay action.
 	var request := {"protocolVersion": 2, "sessionId": session, "revision": revision}
-	if action == "answer":
+	if action in ["diskSave", "diskReady", "diskCancel"]:
+		request.type = action
+	elif action == "answer":
 		if not state.asks.any(func(ask): return int(ask.id) == int(intent.id)):
 			return
 		request.merge({"type": "answer", "id": int(intent.id), "value": intent.get("value")})
@@ -624,6 +627,7 @@ static func can_auto_pass(state_value: Dictionary) -> bool:
 	return state_value.get("connectionReady", false) and not state_value.get("game", {}).get("gameOver", false) and state_value.get("asks", []).is_empty() and state_value.get("pendingDraws", []).is_empty() and state_value.get("prompt", {}).get("inputKind", "") == "InputPassPriority" and state_value.get("prompt", {}).get("okEnabled", false) and not state_value.get("stack", []).is_empty() and int(state_value.get("autoPassStackId", -1)) == int(state_value.stack[0].id)
 
 func _service_auto_priority() -> void:
+	if state.has("diskStatus"): return
 	if state.get("stack", []).is_empty():
 		auto_priority_sent = -1
 	elif int(state.stack[0].id) != auto_priority_sent:

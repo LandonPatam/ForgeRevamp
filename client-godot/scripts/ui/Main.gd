@@ -4013,6 +4013,7 @@ func _adjust_card_zoom(step: float) -> void:
 	_layout_hand()
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if snapshot.has("diskStatus"): return
 	if layout_paused:
 		get_viewport().set_input_as_handled()
 		return

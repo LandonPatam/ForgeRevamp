@@ -30,6 +30,10 @@ var content: Control
 var status_label: Label
 var start_button: Button
 var confirm: Control
+var save_prompt: Control
+var save_button: Button
+var disk_lookup := false
+var last_disk_error := ""
 var editor: Control
 var game: Control
 var status_timer: Timer
@@ -61,6 +65,12 @@ var match_settings: Control
 var settings_viewport: SubViewport
 var settings_surface: SubViewportContainer
 var net: Node
+var social: Node
+var party_host_button: Button
+var party_join_button: Button
+var home_friends_button: Button
+var home_party_ready := false
+var last_social_input := 0
 ## This game is someone else's: its engine runs on the host, so this app starts and stops nothing.
 var remote_game := false
 var remote_token := ""
@@ -71,6 +81,19 @@ var remote_end_pending := ""
 var online_table := false
 
 func _process(delta: float) -> void:
+	if is_instance_valid(computer) and is_instance_valid(computer.party_terminal):
+		var terminals_visible: bool = not busy and computer.phase == "idle" and view in ["menu", "commander"]
+		computer.party_terminal.visible = terminals_visible
+		computer.friends_terminal.visible = terminals_visible
+		computer.home_dialog_open = is_instance_valid(confirm) and confirm.visible
+	if social != null and not social.me.is_empty():
+		var activity := "Menu"
+		if Time.get_ticks_msec() - last_social_input > 300000: activity = "Away"
+		elif game != null and not parked: activity = "In a game"
+		elif view == "editor": activity = "Editing a deck"
+		elif net.is_hosting(): activity = "Hosting"
+		elif net.is_joined(): activity = "In a lobby"
+		social.set_activity(activity)
 	if ending_session:
 		# Reconcile a slow/lost stop acknowledgment without recreating its disk
 		# or replaying Stop. The menu remains usable after the visual timeout.
@@ -150,6 +173,12 @@ func _ready() -> void:
 	net.notice.connect(func(text): status_message = text; _update_status())
 	net.match_started.connect(_begin_remote_match)
 	add_child(net)
+	social = preload("res://scripts/app/SocialSession.gd").new()
+	if "--app-check" in OS.get_cmdline_user_args() or "--ui-scale-check" in OS.get_cmdline_user_args():
+		social.path = remote_store.path + ".social-test"
+	add_child(social)
+	social.changed.connect(_update_home_terminals)
+	last_social_input = Time.get_ticks_msec()
 	status_timer = Timer.new()
 	status_timer.wait_time = 0.6
 	status_timer.timeout.connect(_poll_match)
@@ -330,8 +359,92 @@ func _ensure_computer() -> void:
 		computer.deck_inserted.connect(func():
 			if not pending_game_url.is_empty(): _show_game(pending_game_url))
 		content.add_child(computer)
+		_build_home_terminals()
 		if parked: computer.set_session_info(_session_info())
 	computer.show()
+
+func _build_home_terminals() -> void:
+	var terminal := preload("res://scripts/app/HomeTerminal.gd")
+	computer.party_terminal = terminal.new()
+	computer.friends_terminal = terminal.new()
+	for panel in [computer.party_terminal, computer.friends_terminal]:
+		panel.z_index = 105
+		panel.hide()
+		computer.add_child(panel)
+		panel.darkness = computer.darkness
+		panel.extent_changed.connect(computer.layout_home_terminals, CONNECT_DEFERRED)
+	computer.party_terminal.heading.text = "PARTY"
+	computer.friends_terminal.heading.text = "FRIENDS"
+	party_host_button = computer.party_terminal.button("Host", _home_host, true)
+	party_join_button = computer.party_terminal.button("Join", _home_join)
+	computer.party_terminal.configure_join(preload("res://scripts/app/MatchPreferences.gd").last_server())
+	computer.party_terminal.join_submitted.connect(_submit_home_join)
+	home_friends_button = computer.friends_terminal.button("Manage", _open_home_friends, true)
+	computer.friends_terminal.friends_open_changed.connect(_update_home_terminals)
+	computer.layout_home_terminals()
+	_update_home_terminals()
+
+func _update_home_terminals() -> void:
+	if not is_instance_valid(party_host_button): return
+	var seats: Array = net.party(match_preferences.human, match_preferences.bots)
+	var humans := seats.filter(func(seat): return seat.kind in ["host", "player"])
+	var ready := humans.filter(func(seat): return seat.ready).size()
+	var all_ready := not humans.is_empty() and ready == humans.size()
+	if all_ready and not home_party_ready and computer.party_terminal.is_visible_in_tree():
+		computer.world.pulse_ready_led()
+	home_party_ready = all_ready
+	var party_message := "No active lobby"
+	if net.is_hosting() or net.is_joined():
+		party_message = "%d/%d ready" % [ready, humans.size()]
+		if net.is_hosting() and not net.share_address().is_empty(): party_message += "  ·  " + net.share_address()
+	elif net.role == "connecting": party_message = "Connecting…"
+	if not net.error.is_empty(): party_message = net.error
+	computer.party_terminal.present(seats, party_message)
+	party_host_button.visible = net.is_idle() or net.is_hosting()
+	party_host_button.text = "Stop hosting" if net.is_hosting() else "Host"
+	party_join_button.text = "Leave" if not net.is_idle() else "Join"
+	party_join_button.visible = not net.is_hosting()
+	party_host_button.disabled = not online or is_instance_valid(game) or parked
+	party_join_button.disabled = party_host_button.disabled
+	computer.party_terminal.set_join_available(not party_join_button.disabled and net.is_idle())
+	var friends: Array = social.people.filter(func(person): return person.kind != "blocked")
+	var count := friends.filter(func(person): return person.kind == "friend" and person.activity != "Offline").size()
+	var friend_message: String = social.status if social.me.is_empty() else "%d online  ·  %s" % [count, social.me.name]
+	if friend_message == "Offline": friend_message = "Sign in to see friends"
+	if not social.me.is_empty() and friends.is_empty(): friend_message = "No friends added"
+	computer.friends_terminal.present(friends, friend_message, true)
+	home_friends_button.text = "Close" if computer.friends_terminal.friends_open else ("Sign in" if social.me.is_empty() else "Manage friends")
+
+func _home_host() -> void:
+	if busy or parked or game != null or not online: return
+	if net.is_hosting(): net.stop_hosting()
+	elif net.is_idle(): net.host(match_preferences)
+
+func _home_join() -> void:
+	if busy or parked or game != null or not online: return
+	if not net.is_idle():
+		net.leave()
+		return
+	var terminal = computer.party_terminal
+	terminal.set_join_open(not terminal.join_open)
+
+func _submit_home_join(endpoint: String) -> void:
+	if busy or parked or game != null or not online or not net.is_idle(): return
+	if not selected_deck.get("legal", false):
+		net.error = "Select a legal Commander deck before joining."
+		_update_status()
+		return
+	if endpoint.is_empty():
+		net.error = "Enter the host’s address."
+		_update_home_terminals()
+		return
+	net.join(endpoint, match_preferences.human, selected_id)
+	if not net.is_idle():
+		preload("res://scripts/app/MatchPreferences.gd").save_last_server(endpoint)
+
+func _open_home_friends() -> void:
+	if busy or (is_instance_valid(confirm) and confirm.visible): return
+	computer.friends_terminal.open_friends(social, match_preferences.human)
 
 func _fill_decks() -> void:
 	if computer != null and view in ["menu", "commander"]: computer.set_decks(decks, selected_id)
@@ -368,6 +481,21 @@ func _render_deck() -> void:
 	if busy and (ending_session or not launch_key.is_empty() or computer.phase == "play_press"):
 		return
 	computer.render_selection(selected_deck, _table_size())
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey or event is InputEventMouse: last_social_input = Time.get_ticks_msec()
+	if not event is InputEventMouseButton or not event.pressed: return
+	if event.button_index not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]: return
+	if editor_surface == null or not editor_surface.is_visible_in_tree(): return
+	var menu: PopupMenu = editor.context_menu
+	if menu == null or not menu.visible: return
+	# Embedded menus can keep focus on outside clicks. Hit-test in the
+	# editor's logical coordinates before the outer GUI routes the press.
+	var point: Vector2 = editor_surface.make_input_local(event).position
+	point *= Vector2(editor_surface.viewport.size_2d_override) / editor_surface.size
+	if Rect2(Vector2(menu.position), Vector2(menu.size)).has_point(point): return
+	get_viewport().set_input_as_handled()
+	menu.hide()
 
 func open_editor() -> void:
 	if busy or (game != null and not parked) or not startup_done: return
@@ -435,6 +563,7 @@ func open_match_settings() -> void:
 	match_settings.decks = decks.duplicate(true)
 	match_settings.selected_deck = selected_id
 	match_settings.net = net
+	match_settings.social = social
 	match_settings.game_running = game != null or parked
 	match_settings.saved.connect(func(value):
 		if preload("res://scripts/app/MatchPreferences.gd").save(value) != OK:
@@ -507,7 +636,34 @@ func _launch_ready_online_match() -> void:
 	if not net.all_ready() or busy or game != null or parked or view not in ["menu", "commander"]: return
 	if not selected_deck.get("legal", false): return
 	if match_preferences.bots.is_empty() and net.players().is_empty(): return
-	_launch_game(false)
+	if disk_lookup or (is_instance_valid(confirm) and confirm.visible): return
+	if match_preferences.bots.is_empty():
+		disk_lookup = true
+		_request("match.disk")
+	else: _launch_game(false)
+
+func _choose_disk(result: Dictionary) -> void:
+	disk_lookup = false
+	if not net.all_ready() or busy or game != null or view not in ["menu", "commander"]: return
+	if not result.has("saved"):
+		_launch_game(false)
+		return
+	confirm = preload("res://scripts/app/GameConfirm.gd").new()
+	confirm.title = "Resume turn %d?" % int(result.turn)
+	confirm.save_info = result.duplicate(true)
+	confirm.save_info.players = 1 + net.players().size()
+	confirm.save_info.decision = "Resume saved game"
+	confirm.allow_escape = false
+	confirm.dialog_text = "Resume with the original decks. New game uses today's selections. Future autosaves can replace older recovery points. Your manual save stays separate."
+	confirm.ok_button_text = "Resume game"
+	confirm.cancel_button_text = "New game"
+	var choose := func(stamp: String):
+		confirm.hide()
+		confirm.queue_free()
+		if net.all_ready() and not busy and game == null: _launch_game(false, stamp)
+	confirm.confirmed.connect(func(): choose.call(str(confirm.save_info.get("id", result.saved))))
+	confirm.canceled.connect(choose.bind(""))
+	_show_confirmation()
 
 ## Everyone is ready. Bring this app back to the computer, then run the normal disk insertion.
 func _begin_remote_match(url: String, token: String) -> void:
@@ -562,7 +718,7 @@ func start_game() -> void:
 		return
 	_launch_game()
 
-func _launch_game(press_key := true) -> void:
+func _launch_game(press_key := true, resume_disk := "") -> void:
 	if match_preferences.bots.is_empty():
 		if net.is_hosting() and net.players().is_empty():
 			status_message = "Add a bot or wait for a player to join."
@@ -582,7 +738,7 @@ func _launch_game(press_key := true) -> void:
 	_render_deck()
 	computer.phase = "idle" # The completed PLAY rebound can now hand off to insertion.
 	computer.begin_launch(match_deck, match_preferences)
-	_request("match.start", {"id": selected_id, "launchKey": launch_key, "setup": match_preferences})
+	_request("match.start", {"id": selected_id, "launchKey": launch_key, "setup": match_preferences, "resumeDisk": resume_disk})
 	_update_status()
 
 func _request(operation: String, arguments: Dictionary = {}) -> int:
@@ -601,6 +757,7 @@ func _response(id: int, operation: String, result: Dictionary) -> void:
 	if operation.begins_with("match.") and not owned: return
 	if operation.begins_with("match.") and expected != launch_key: return
 	match operation:
+		"match.disk": _choose_disk(result)
 		"list":
 			decks = result.decks
 			if not startup_done:
@@ -633,6 +790,9 @@ func _failed(id: int, message: String) -> void:
 	match_keys.erase(id)
 	if operation.begins_with("match.") and expected != launch_key: return
 	if operation == "match.artworkSeen": return
+	if operation == "match.disk":
+		disk_lookup = false
+		net.set_ready(false)
 	if operation == "match.status": status_pending = false
 	if operation == "match.start" and online:
 		# A timeout may have happened after Forge started. Query instead of replaying Start.
@@ -747,6 +907,12 @@ func _reveal_game(resuming: bool) -> void:
 		var end_button: Button = game._terminal_button("End game", request_end_game)
 		game.rail.add_child(end_button)
 		game.rail.move_child(end_button, 1)
+		save_button = game._terminal_button("Save & pause", _ask_to_save, "Experimental • Save during a quiet main phase.")
+		save_button.hide()
+		game.rail.add_child(save_button)
+		game.rail.move_child(save_button, 1)
+		game.adapter.state_changed.connect(_disk_state)
+		last_disk_error = ""
 	game.process_mode = Node.PROCESS_MODE_INHERIT
 	game.show()
 	await get_tree().process_frame
@@ -833,6 +999,86 @@ func resume_game() -> void:
 	parked = false
 	if game == null: await _show_game(remote_resume.url, true)
 	else: await _reveal_game(true)
+
+func _ask_to_save() -> void:
+	if busy or ending_session or not is_instance_valid(game) or remote_game: return
+	if is_instance_valid(confirm) and confirm.visible: return
+	confirm = preload("res://scripts/app/GameConfirm.gd").new()
+	confirm.title = "Save & pause the table?"
+	confirm.dialog_text = "Experimental • Save in a main phase with an empty stack. A second engine will check the save before replacing this group's previous disk. Some card effects may still be lost. Keep the game open during verification."
+	confirm.ok_button_text = "Save & pause"
+	confirm.confirmed.connect(func():
+		confirm.hide()
+		confirm.queue_free()
+		if is_instance_valid(game): game._intent("diskSave"))
+	confirm.canceled.connect(func(): confirm.hide(); confirm.queue_free())
+	_show_confirmation()
+
+func _disk_state(state: Dictionary) -> void:
+	if not is_instance_valid(game) or ending_session: return
+	var status := str(state.get("diskStatus", ""))
+	save_button.visible = status.is_empty() and state.get("canSaveDisk", false)
+	save_button.disabled = not state.get("connectionReady", false)
+	var last_auto := int(state.get("autosavedTurn", 0))
+	save_button.tooltip_text = "Experimental • Save during a quiet main phase."
+	if last_auto > 0: save_button.tooltip_text += "\nLast verified autosave this session • Turn %d" % last_auto
+	if state.get("autosaveFailed", false): save_button.tooltip_text += "\nLatest autosave failed. Earlier saves are unchanged."
+	var error := str(state.get("diskError", ""))
+	if not error.is_empty() and last_disk_error != error: game._notify(error)
+	last_disk_error = error
+	if status.is_empty():
+		if is_instance_valid(save_prompt):
+			save_prompt.queue_free()
+			save_prompt = null
+		return
+	if not is_instance_valid(save_prompt):
+		save_prompt = preload("res://scripts/app/GameConfirm.gd").new()
+		save_prompt.allow_escape = false
+		game.add_child(save_prompt)
+		save_prompt.confirmed.connect(_disk_primary)
+		save_prompt.canceled.connect(_disk_continue)
+		save_prompt.popup_centered()
+	var ready: bool = state.get("connectionReady", false)
+	save_prompt.ok.disabled = not ready
+	save_prompt.cancel.visible = false
+	save_prompt.show_cancel = false
+	match status:
+		"waiting":
+			save_prompt.cancel.text = "Leave table"
+			save_prompt.cancel.visible = true
+			save_prompt.show_cancel = true
+			save_prompt.heading.text = "Resume turn %d" % int(state.game.turn)
+			save_prompt.message.text = "Your original decks are loaded. Play resumes when everyone is connected and ready.\n\n%d / %d players ready" % [state.diskReady, state.diskSeats]
+			save_prompt.ok.text = "Waiting for everyone" if state.diskMeReady else "Ready to resume"
+			save_prompt.ok.disabled = not ready or state.diskMeReady
+		"verifying":
+			save_prompt.heading.text = "Checking Save Disk"
+			save_prompt.message.text = "The host is loading a copy in a fresh engine. The table is paused. Keep the game open."
+			save_prompt.ok.text = "Verifying…"
+			save_prompt.ok.disabled = true
+		"saved":
+			save_prompt.cancel.text = "Keep playing"
+			save_prompt.heading.text = "Save Disk written"
+			save_prompt.message.text = "The host saved this table. To resume, join the same host address on the same devices, then everyone presses PLAY."
+			save_prompt.ok.text = "Waiting for host" if remote_game else "Exit to menu"
+			save_prompt.ok.disabled = remote_game or not ready
+			save_prompt.show_cancel = not remote_game
+			save_prompt.cancel.visible = not remote_game
+			save_prompt.cancel.disabled = not ready
+
+func _disk_primary() -> void:
+	if busy or ending_session or not is_instance_valid(game) or save_prompt.ok.disabled: return
+	match game.snapshot.get("diskStatus", ""):
+		"waiting": game._intent("diskReady")
+		"saved":
+			if not remote_game: _end_confirmed_session()
+
+func _disk_continue() -> void:
+	if busy or ending_session or not is_instance_valid(game): return
+	if game.snapshot.get("diskStatus") == "waiting":
+		_end_confirmed_session()
+	elif not remote_game and game.snapshot.get("diskStatus") == "saved":
+		game._intent("diskCancel")
 
 func request_end_game() -> void:
 	if busy or ending_session or (game == null and remote_resume.is_empty()): return
@@ -959,6 +1205,7 @@ func _update_status() -> void:
 			var humans := party.filter(func(seat): return seat.kind in ["host", "player"])
 			lobby = "[READY] WAITING FOR PLAYERS" if net.is_ready() else "[NET] PRESS PLAY TO READY  %d/%d READY" % [humans.filter(func(seat): return seat.ready).size(), humans.size()]
 		computer.set_console_status(status_message, online, lobby, party, net.is_ready() and not busy)
+		_update_home_terminals()
 	if status_label != null:
 		status_label.text = "Starting your Commander game…" if busy else (status_message if not status_message.is_empty() else ("Ready" if online else "Connecting to Forge…"))
 		if ending_session and end_visual_done: status_label.text = "ENGINE CLEANUP PENDING"

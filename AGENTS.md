@@ -18,6 +18,14 @@ ForgeUI is a native Godot 4.7.2 Commander frontend using the real Forge engine f
 
 ## File map
 
+- `app/HomeTerminal.gd` displays the home Party and Friends panels. Party uses the existing online lobby and physical PLAY readiness. Friends uses the same social session and sign-in panel as Settings. Keep both panels clear of the CRT, carousel and parked session disk.
+
+- Optional social service in `social/` runs independently of multiplayer. See `social/README.md`. Godot `app/SocialSession.gd` owns the friends socket and optional remembered session. `app/FriendsPanel.gd` opens from Settings. Keep social login optional and separate from lobby seat credentials. Never send game state or decks to this service.
+
+- `DiskWriter` shares one background verifier between manual saves and automatic captures. `DiskHistory` lists verified files per group. Autosave defaults to every turn with three recovery points, independent of the manual file. Only capture at stable human main-phase priority. Verify with `node bridge/tools/online-check.mjs --save-disk`.
+
+- Experimental online Save Disks use host-only `SaveDiskStore`, `LiveSaveDisk`, `SaveSafety` and `SaveDisk`. See `docs/save-disks.md`. All-human tables only. The host checks a fresh JVM restore before replacing the group's disk. Each joining app keeps a separate random key per host endpoint. MatchService and OnlineLobby map the saved seats to fresh connections. Resume requires every seat to ready again. Keep disk contents and key material out of public snapshots. This is separate from reconnecting to a running engine.
+
 Paths below are relative to `client-godot/scripts/` unless stated otherwise.
 
 - `app/Application.gd` — navigation, shared services, match ownership UI, launch/reveal/resume/end coordination.

@@ -1,6 +1,7 @@
 extends VBoxContainer
 signal card_added(card: Dictionary, section: String)
 signal closed
+signal results_changed
 const Tile = preload("res://scripts/library/LibraryCard.gd")
 var api: Node
 var images: Node
@@ -17,6 +18,8 @@ var request_id := -1
 var offset := 0
 var total := 0
 var results: Array = []
+var add_enabled := true
+var result_motion: Tween
 const PAGE_SIZE := 6
 static var search_pattern: RegEx
 
@@ -28,6 +31,18 @@ static func search_key(text: String) -> String:
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 10)
+	var header := HBoxContainer.new()
+	add_child(header)
+	var heading := Label.new()
+	heading.text = "Card catalog"
+	heading.add_theme_font_size_override("font_size", 18)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(heading)
+	done = Button.new()
+	done.text = "Hide"
+	done.tooltip_text = "Hide the catalog"
+	done.pressed.connect(func(): closed.emit())
+	header.add_child(done)
 	query = LineEdit.new()
 	query.placeholder_text = "Search a card name or rules text…"
 	query.clear_button_enabled = true
@@ -45,10 +60,10 @@ func _ready() -> void:
 	target.add_child(section)
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.text = "Search for a card to add. Your deck stays open behind this popup."
+	status.text = "Find cards by name or rules text."
 	add_child(status)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 320
+	scroll.custom_minimum_size.y = 158
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
@@ -66,13 +81,7 @@ func _ready() -> void:
 	next.text = "Next"
 	next.pressed.connect(func(): offset += PAGE_SIZE; _search())
 	footer.add_child(next)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	footer.add_child(spacer)
-	done = Button.new()
-	done.text = "Done — back to deck"
-	done.pressed.connect(func(): closed.emit())
-	footer.add_child(done)
+	footer.alignment = BoxContainer.ALIGNMENT_END
 	timer = Timer.new()
 	timer.one_shot = true
 	timer.wait_time = 0.25
@@ -110,7 +119,14 @@ func _navigation() -> void:
 	previous.disabled = offset == 0
 	next.disabled = offset + PAGE_SIZE >= total
 
+func set_add_enabled(enabled: bool) -> void:
+	add_enabled = enabled
+	if results_box == null: return
+	for row in results_box.get_children():
+		row.get_child(2).disabled = not enabled
+
 func _render() -> void:
+	if result_motion != null: result_motion.kill()
 	for child in results_box.get_children():
 		results_box.remove_child(child)
 		child.queue_free()
@@ -121,8 +137,9 @@ func _render() -> void:
 		var tile := Tile.new()
 		tile.card = card
 		tile.images = images
+		tile.show_caption = false
 		tile.ink = ink
-		tile.custom_minimum_size = Vector2(80, 142)
+		tile.custom_minimum_size = Vector2(62, 112)
 		row.add_child(tile)
 		var info := Label.new()
 		info.text = "%s\n%s · %s\n%s" % [card.name, card.manaCost, card.typeLine, card.text.replace("\\n", "\n")]
@@ -134,9 +151,14 @@ func _render() -> void:
 		row.add_child(info)
 		var add := Button.new()
 		add.text = "+ Add"
+		add.disabled = not add_enabled
 		add.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		add.pressed.connect(func():
 			card_added.emit(card, section.text)
 			status.text = "Set %s as commander." % card.name if section.text == "Commander" else "Added %s to %s." % [card.name, section.text])
 		row.add_child(add)
 	_navigation()
+	results_box.modulate.a = 0.45
+	result_motion = create_tween().set_trans(Tween.TRANS_SINE)
+	result_motion.tween_property(results_box, "modulate:a", 1.0, 0.16)
+	results_changed.emit()

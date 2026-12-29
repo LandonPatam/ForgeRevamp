@@ -63,6 +63,34 @@ var search_focused := false
 var filter_buttons: Dictionary = {}
 var selected_id := ""
 var phase := "idle"
+var party_terminal: PanelContainer
+var friends_terminal: PanelContainer
+var home_dialog_open := false
+
+func layout_home_terminals() -> void:
+	if party_terminal == null or shelf == null: return
+	var margin := 28.0 * ui_scale
+	var side := (size.x - size.y * 0.61) * 0.5
+	var width := minf(320 * ui_scale, maxf(120, side - 2 * margin))
+	var available := shelf.position.y - 78 * ui_scale
+	var height := minf(280 * ui_scale, maxf(120, available))
+	var top := maxf(58 * ui_scale, (shelf.position.y - height) * 0.5 + 18 * ui_scale)
+	for panel in [party_terminal, friends_terminal]:
+		panel.set_display_scale(ui_scale)
+		panel.size = Vector2(width, minf(height, panel.preferred_height()))
+	var inset := maxf(margin, (side - width) * 0.5)
+	party_terminal.position = Vector2(inset, top)
+	friends_terminal.position = Vector2(size.x - width - inset, top)
+	var friends_expanding: bool = friends_terminal.friends_open or friends_terminal.friends_reveal > 0.0
+	if friends_expanding:
+		var usable := maxf(0.0, shelf.position.y - top - 12 * ui_scale)
+		friends_terminal.size_friends_extension(usable)
+		friends_terminal.size.y = minf(usable, friends_terminal.preferred_height())
+	if is_instance_valid(session_disk):
+		session_disk.visible = not friends_expanding or phase != "idle"
+		if not friends_expanding:
+			friends_terminal.position.y = 48 * ui_scale
+			friends_terminal.size.y = minf(friends_terminal.size.y, session_disk.position.y - friends_terminal.position.y - 8)
 var inserted := false
 var header: Control
 var forge_badge: PanelContainer
@@ -264,6 +292,8 @@ func _save_appearance() -> void:
 
 func _apply_darkness(value: float) -> void:
 	darkness = value
+	if is_instance_valid(party_terminal): party_terminal.darkness = value
+	if is_instance_valid(friends_terminal): friends_terminal.darkness = value
 	room_backdrop.color = Color("d9dfe2").lerp(Color("111719"), value)
 	world.set_room_darkness(value)
 	light_switch.darkness = value
@@ -330,6 +360,16 @@ func _update_search_display() -> void:
 ## Home-screen typing goes to the search bar. Handled before GUI focus so a
 ## space or letter never presses a header button that kept focus after a click.
 func _input(event: InputEvent) -> void:
+	if home_dialog_open: return
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		if is_instance_valid(friends_terminal) and friends_terminal.friends_open and not party_terminal.join_address.has_focus():
+			friends_terminal.set_friends_open(false)
+			get_viewport().set_input_as_handled()
+			return
+		if is_instance_valid(party_terminal) and party_terminal.join_open:
+			party_terminal.set_join_open(false)
+			get_viewport().set_input_as_handled()
+			return
 	if not event is InputEventKey or not event.pressed or phase != "idle" or editor_progress > 0.01 or not is_visible_in_tree(): return
 	if not is_instance_valid(console) or not console.is_visible_in_tree(): return
 	var focus := get_viewport().gui_get_focus_owner()
@@ -516,7 +556,7 @@ func _layout() -> void:
 		filter_button.position = Vector2(filter_x, top + (36 * ui_scale if compact else 0.0))
 		filter_x += filter_button.size.x + 4 * ui_scale
 	menu_frame.align_header([forge_badge, editor_button, quit_button, light_switch] + filter_buttons.values(), editor_button.get_rect().get_center().y)
-	var editor_height := clampf(size.y * 0.38, 290, 390 * ui_scale)
+	var editor_height := clampf(size.y * 0.26, 176, 232 * ui_scale)
 	var home_height := clampf(size.y * lerpf(0.38, 0.42, large), lerpf(290, 340, large), lerpf(390, 820, large))
 	var height := lerpf(home_height, editor_height, editor_progress)
 	var home_top := size.y-height-10
@@ -529,9 +569,10 @@ func _layout() -> void:
 		atmosphere.material.set_shader_parameter("home_visibility",1.0-smoothstep(0.25,0.85,editor_progress))
 		atmosphere.visible = editor_progress < 1.0
 	shelf.position = Vector2(0, home_top-travel)
-	shelf.minimum_disk_height = lerpf(lerpf(210, 250, large), 210, editor_progress)
-	shelf.maximum_disk_height = lerpf(315, lerpf(680, 630, editor_progress), large)
-	shelf.selection_lift = lerpf(0.20, lerpf(0.04, 0.20, editor_progress), large)
+	shelf.minimum_disk_height = lerpf(lerpf(210, 250, large), 140, editor_progress)
+	shelf.maximum_disk_height = lerpf(lerpf(315, 680, large), 196 * ui_scale, editor_progress)
+	shelf.selection_lift = lerpf(lerpf(0.20, 0.04, large), 0.0, editor_progress)
+	shelf.editor_presentation = editor_progress
 	shelf.size = Vector2(size.x, height)
 	if is_instance_valid(editor_surface):
 		editor_surface.set_workspace_top(shelf.position.y+shelf.size.y+6)
@@ -541,6 +582,7 @@ func _layout() -> void:
 		session_disk.position = Vector2(minf(size.x * 0.82 - disk_size * 0.5, size.x - disk_size - 24), size.y * 0.22-travel)
 		session_disk.size = Vector2(disk_size, disk_size + 126 * maxf(1.0, disk_size / 235.0))
 		session_disk.modulate.a = 0.0 if phase == "formatting" else 1.0-editor_progress
+	layout_home_terminals()
 	_position_play_button.call_deferred()
 
 func _position_play_button() -> void:
@@ -827,6 +869,7 @@ func set_session_info(info: Dictionary) -> void:
 			remove_child(session_disk)
 			session_disk.queue_free()
 		session_disk = null
+		layout_home_terminals()
 		return
 	if not is_instance_valid(session_disk):
 		session_disk = preload("res://scripts/app/SessionDisk.gd").new()
@@ -869,6 +912,7 @@ func _clear_monitor_hover() -> void:
 		monitor_hovered = false
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if home_dialog_open: return
 	if phase != "idle" or not is_visible_in_tree(): return
 	if event is InputEventKey and event.pressed:
 		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and editor_progress < 0.01 and not start_button.disabled:

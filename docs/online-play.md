@@ -5,6 +5,8 @@ Regular Forge cannot join: this does not use Forge's netplay protocol, and the `
 
 ## Using it
 
+To finish an all-human game another night, see [Save Disks](save-disks.md). This experimental feature needs the same host and joining devices. Wait for **Save Disk written** before leaving.
+
 All of it lives in the ONLINE section at the bottom of the match settings screen.
 
 - **Host:** press HOST SESSION and read the IP to your friends. Every seat the roster leaves empty is open, and a player who connects takes one with nothing for the host to do. Remove a bot to open its seat. Save, then press PLAY to mark yourself ready.
