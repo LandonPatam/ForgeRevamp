@@ -30,13 +30,13 @@ void fragment() {
 
     // Plastic: daylight from above; at night only the computer's screen lights it.
     vec3 day = mix(vec3(0.765, 0.785, 0.792), vec3(0.655, 0.678, 0.686), height);
-    vec3 night = mix(vec3(0.115, 0.140, 0.145), vec3(0.200, 0.315, 0.305), toward * toward);
+    vec3 night = mix(vec3(0.135, 0.115, 0.125), vec3(0.330, 0.150, 0.185), toward * toward);
     night *= mix(1.08, 0.86, height);
     vec3 color = mix(day, night, darkness);
     color += grain(p) * mix(0.020, 0.012, darkness);
     float edge = 1.0 - smoothstep(0.0, 2.2 * unit, -body);
     color += edge * mix(0.13, 0.05, darkness) * (1.0 - 2.4 * height);
-    color += edge * darkness * vec3(0.10, 0.36, 0.32) * pow(toward, 5.0);
+    color += edge * darkness * vec3(0.42, 0.08, 0.14) * pow(toward, 5.0);
 
     // Bezel: a dark lip sunk into the case, catching light along its lower edge.
     vec2 center = glass.xy + glass.zw * 0.5;

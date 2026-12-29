@@ -1,5 +1,9 @@
 # Asset credits
 
+## Astra computer
+
+`astra/cabinet.png` and `astra/controls.glb` are the home computer's cabinet render and live parts, copied unmodified from the project's own Astra model (`Godot/terminal76/` in its handoff).
+
 ## Mana icons
 
 `fonts/mana/mana.ttf` is the unmodified Mana v1.18.0 icon font by Andrew Gioia, downloaded from [the author's repository](https://github.com/andrewgioia/mana), used for W/U/B/R/G/C in the local mana pool. Glyph mappings and circle colors follow [Mana's icon documentation](https://mana.andrewgioia.com/icons.html) and stylesheet. The font is licensed under SIL Open Font License 1.1; `fonts/mana/OFL.txt` includes the license, and `README.upstream.md` preserves the author's attribution/license statement. Magic mana symbols belong to Wizards of the Coast. The font is bundled locally with no runtime network dependency.

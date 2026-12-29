@@ -152,47 +152,47 @@ func _name_lines() -> Array[String]:
 	var font := get_theme_default_font()
 	for word in names.split(" "):
 		var candidate := (lines[-1] + " " + word).strip_edges()
-		if font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x > 840 and lines.size() < 2:
+		if font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x > 600 and lines.size() < 2:
 			lines.append(word)
 		else: lines[-1] = candidate
 	return lines
 
 func _draw_header() -> void:
-	_text("FORGECHECK 1.0", Vector2(64, 86), 28, 420)
-	_text("COMMANDER SYSTEM", Vector2(703, 86), 26, 257, Console.DIM)
-	draw_line(Vector2(64, 106), Vector2(960, 106), Console.EDGE, 1)
+	_text("FORGECHECK 1.0", Vector2(64, 96), 26, 300)
+	_text("COMMANDER SYSTEM", Vector2(484, 96), 24, 220, Console.DIM)
+	draw_line(Vector2(64, 114), Vector2(704, 114), Console.EDGE, 2)
 
 func _draw_row(index: int, baseline: float) -> void:
 	var label: String = rows[index] if index < done_count else rows[index].left(int(printed))
-	_text("> " + label, Vector2(64, baseline), 30, 794)
+	_text("> " + label, Vector2(64, baseline), 26, 576)
 	var filled := index < done_count or (index == done_count and _ok_lit)
 	if index < done_count or printed >= rows[index].length():
-		var label_width := minf(794, get_theme_default_font().get_string_size("> " + rows[index], HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x)
+		var label_width := minf(576, get_theme_default_font().get_string_size("> " + rows[index], HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x)
 		var x := 64 + label_width + 8
-		var dots := maxi(0, int((884 - x) / 18))
+		var dots := maxi(0, int((660 - x) / 15))
 		if index == done_count: dots = mini(dots, int(dots_age * 60))
-		_text(".".repeat(dots), Vector2(x, baseline), 30, maxf(0, 884 - x), Console.DIM)
-	_text("OK" if filled else ("_" if int(elapsed * 2) % 2 == 0 else ""), Vector2(918, baseline), 30, 42)
+		_text(".".repeat(dots), Vector2(x, baseline), 26, maxf(0, 660 - x), Console.DIM)
+	_text("OK" if filled else ("_" if int(elapsed * 2) % 2 == 0 else ""), Vector2(672, baseline), 26, 32)
 
 func _draw() -> void:
 	text_bounds.clear()
 	draw_set_transform(Vector2.ZERO, 0, size / Console.DESIGN_SIZE)
-	draw_rect(Rect2(Vector2.ZERO, Console.DESIGN_SIZE), Console.DARK)
+	draw_rect(Rect2(Vector2.ZERO, Console.DESIGN_SIZE), Console.SCRIM)
 	_draw_header()
 	for index in range(mini(done_count + 1, rows.size())):
 		_draw_row(index, BASELINES[index])
 		if index == 4:
 			var lines := _name_lines()
-			for line in range(lines.size()): _text(lines[line], Vector2(100, 432 + line * 32), 26, 840, Console.DIM)
-	Meter.paint(self, Rect2(64, 574, 754, 16), value)
-	_text("%3d%%" % mini(100 if complete else 99, floori(value * 100)), Vector2(854, 591), 32, 106)
+			for line in range(lines.size()): _text(lines[line], Vector2(96, 432 + line * 30), 24, 600, Console.DIM)
+	Meter.paint(self, Rect2(64, 578, 550, 16), value)
+	_text("%3d%%" % mini(100 if complete else 99, floori(value * 100)), Vector2(632, 596), 30, 72)
 	var footer := "READY. ENTERING TABLE..." if complete and value >= 1 else "BOOTING COMMANDER"
 	if resuming and not complete: footer = "RESUMING COMMANDER"
 	if not failed.is_empty(): footer = "ERROR: " + failed
-	_text(footer, Vector2(64, 660), 32, 864, Color("f2a19d") if not failed.is_empty() else Console.INK)
+	_text(footer, Vector2(64, 656), 28, 620, Console.ALERT if not failed.is_empty() else Console.INK)
 	if int(elapsed * 2) % 2 == 0:
-		var cursor_x := minf(938, 72 + get_theme_default_font().get_string_size(footer, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x)
-		draw_rect(Rect2(cursor_x, 636, 18, 27), Console.INK)
+		var cursor_x := minf(686, 72 + get_theme_default_font().get_string_size(footer, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x)
+		draw_rect(Rect2(cursor_x, 635, 16, 24), Console.INK)
 	if complete and value >= 1 and ready_age < 0.12:
-		draw_rect(Rect2(Vector2.ZERO, Console.DESIGN_SIZE), Color(0.32, 0.88, 0.76, (1.0 - ready_age / 0.12) * 0.12))
+		draw_rect(Rect2(Vector2.ZERO, Console.DESIGN_SIZE), Color(1.0, 0.82, 0.55, (1.0 - ready_age / 0.12) * 0.12))
 	draw_set_transform(Vector2.ZERO)

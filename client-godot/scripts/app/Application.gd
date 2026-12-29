@@ -730,7 +730,6 @@ func open_match_settings() -> void:
 	view = "settings_transition"
 	computer.phase = "settings_press"
 	computer.shelf.enabled = false
-	await computer.world.click_settings()
 	settings_surface = ScaledSurface.new()
 	settings_surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	content.add_child(settings_surface)
@@ -763,7 +762,6 @@ func open_match_settings() -> void:
 		net.configure(match_preferences)
 		close_match_settings())
 	settings_surface.attach(match_settings)
-	# The key has already rebounded and rendered; retuning overlaps the zoom.
 	computer.zoom_into_settings(settings_viewport.get_texture())
 	await computer.world.animation.finished
 	settings_surface.show()
@@ -784,7 +782,7 @@ func close_match_settings() -> void:
 	settings_viewport.gui_disable_input = true
 	await get_tree().process_frame
 	await get_tree().process_frame
-	computer.world.prepare_settings_zoom_out(settings_viewport.get_texture(), size)
+	computer.world.prepare_zoom_out(settings_viewport.get_texture(), size)
 	computer.show()
 	await computer.zoom_out_of_settings(settings_viewport.get_texture())
 	computer.reset_launch()

@@ -215,11 +215,7 @@ func carousel_key(code: Key) -> void:
 	await app.get_tree().process_frame
 
 func _room_above_editor() -> bool:
-	for x in [-1.7, 1.7]:
-		for z in [-1.2, 0.95]:
-			var bottom: Vector2 = app.computer.world.camera.unproject_position(Vector3(x, -1.1, z))
-			if bottom.y + app.computer.world_container.position.y >= 0: return false
-	return true
+	return app.computer.computer_rect().end.y + app.computer.world_container.position.y < 0
 
 func deck_filter_check() -> bool:
 	var computer: Control = app.computer
@@ -362,124 +358,79 @@ func _console_safe(console: Control) -> bool:
 
 func hardware_controls_check() -> bool:
 	var world: Node3D = app.computer.world
-	var play_bounds: AABB = world.play_cap.mesh.get_aabb()
-	var settings_bounds: AABB = world.settings_cap.mesh.get_aabb()
-	if not check(is_equal_approx(play_bounds.size.y, settings_bounds.size.y) and is_equal_approx(play_bounds.size.z, settings_bounds.size.z), "Both molded keys share the same height and depth"): return false
-	if not check(is_equal_approx(world.PLAY_CENTER.y, world.DRIVE_CENTER.y) and is_equal_approx(world.SETTINGS_CENTER.y, world.DRIVE_CENTER.y) and world.PLAY_CENTER.z + play_bounds.end.z - 0.88 < 0.006, "Keys align with the drive and sit only slightly proud of the fascia"): return false
-	var case_plastic: StandardMaterial3D = world._case_material()
-	for material in [world.play_cap_material, world.settings_cap_material]:
-		if not check(material != case_plastic and is_equal_approx(material.roughness, case_plastic.roughness) and is_equal_approx(material.normal_scale, case_plastic.normal_scale) and is_zero_approx(material.metallic) and not material.emission_enabled, "Keycaps match the case's matte plastic finish while keeping independent hover materials"): return false
-	for glyph in [world.play_arrow, world.settings_icon]:
-		if not check(glyph.material_override.albedo_color.is_equal_approx(world.KEY_INK) and not glyph.material_override.emission_enabled, "Pad-printed glyphs use charcoal without emission"): return false
-	if not check(world.play_legend.outline_size == 0 and world.play_legend.modulate.is_equal_approx(world.KEY_INK) and (not world.play_activity_led.material_override.emission_enabled or is_zero_approx(world.play_activity_led.material_override.emission_energy_multiplier)), "PLAY has no glow and its activity LED is unlit at rest"): return false
+	var play: Node3D = world.dials[world.PLAY_DIAL]
+	var knobs := {world.PLAY_DIAL: app.computer.start_button, world.DECK_DIAL: app.computer.deck_knob, world.BRIGHT_DIAL: app.computer.bright_knob}
+	for index in knobs:
+		var center: Vector2 = world.window_point(world.dials[index].position)
+		if not check(knobs[index].is_visible_in_tree() and knobs[index].get_rect().has_point(center), "Every knob's hit area covers its rendered knob"): return false
 	if not await until(func(): return not app.computer.start_button.disabled and world.play_enabled, "PLAY is ready for hover verification"): return false
 	app.computer.start_button.mouse_exited.emit()
 	await app.get_tree().create_timer(0.12).timeout
-	var base: Color = world.play_cap_material.albedo_color
 	app.computer.start_button.mouse_entered.emit()
-	await app.get_tree().create_timer(0.12).timeout
-	if not check(world.play_cap_material.albedo_color.r > base.r and world.play_arrow.material_override.albedo_color.is_equal_approx(world.KEY_INK), "Hover brightens only the plastic, preserving printed ink: " + str([base, world.play_cap_material.albedo_color, world.play_enabled])): return false
+	if not await until(func(): return is_equal_approx(world._dial_glow(world.PLAY_DIAL), 1.0) and app.computer.knob_tag.visible and app.computer.knob_tag.text == "PLAY", "Hover lights the knob and names it"): return false
+	await capture("app-play-knob-hover")
 	app.computer.start_button.mouse_exited.emit()
-	await app.get_tree().create_timer(0.12).timeout
-	# Exercise real mouse-down/hold/cancel through the native hit regions, not
-	# just the world's programmatic pulse helper.
-	for play in [true, false]:
-		var control: Button = app.computer.start_button if play else app.computer.settings_button
-		var key: Node3D = world.play_key if play else world.settings_key
-		var rest: Vector3 = world.PLAY_CENTER if play else world.SETTINGS_CENTER
-		var point: Vector2 = control.get_global_rect().get_center()
-		var motion := InputEventMouseMotion.new()
-		motion.position = point
-		motion.global_position = point
-		if DisplayServer.get_name() != "headless": _pointer_input(motion)
-		await app.get_tree().create_timer(0.10).timeout
-		var sample := Vector3(0.04 if play else 0.08, 0.075, world.KEY_DEPTH * 0.5 + 0.0005)
-		var rest_luminance := 0.0
-		if DisplayServer.get_name() != "headless":
-			await RenderingServer.frame_post_draw
-			var pixels := app.get_viewport().get_texture().get_image()
-			rest_luminance = pixels.get_pixelv(Vector2i(world.camera.unproject_position(key.position + sample))).get_luminance()
-		var press := InputEventMouseButton.new()
-		press.button_index = MOUSE_BUTTON_LEFT
-		press.button_mask = MOUSE_BUTTON_MASK_LEFT
-		press.pressed = true
-		press.position = point
-		press.global_position = point
-		if DisplayServer.get_name() == "headless": control.button_down.emit()
-		else: _pointer_input(press)
-		await app.get_tree().create_timer(0.18).timeout
-		if not check(not app.busy and key.position.z < rest.z - 0.024 and (world.play_held if play else world.settings_held), "Native mouse-down visibly depresses and holds the key before its action runs"): return false
-		if DisplayServer.get_name() != "headless":
-			await RenderingServer.frame_post_draw
-			var pixels := app.get_viewport().get_texture().get_image()
-			var held_luminance := pixels.get_pixelv(Vector2i(world.camera.unproject_position(key.position + sample))).get_luminance()
-			if not check(held_luminance < rest_luminance - 0.025, "The rendered held key is visibly shaded rather than relying on a subpixel depth shift"): return false
-		await capture("app-play-key-held" if play else "app-settings-key-held")
-		motion.position = Vector2(20, app.size.y * 0.45)
-		motion.global_position = motion.position
-		if DisplayServer.get_name() == "headless": control.mouse_exited.emit()
-		else: _pointer_input(motion)
+	if not await until(func(): return is_zero_approx(world._dial_glow(world.PLAY_DIAL)) and not app.computer.knob_tag.visible, "Leaving the knob clears its light and name"): return false
+	# Real mouse-down, hold and drag-off through the native hit region.
+	var point: Vector2 = app.computer.start_button.get_global_rect().get_center()
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.button_mask = MOUSE_BUTTON_MASK_LEFT
+	press.pressed = true
+	press.position = point
+	press.global_position = point
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	var headless := DisplayServer.get_name() == "headless"
+	if headless: app.computer.start_button.button_down.emit()
+	else:
+		_pointer_input(motion)
 		await app.get_tree().process_frame
-		press.position = motion.position
-		press.global_position = motion.position
-		press.pressed = false
-		press.button_mask = 0
-		if DisplayServer.get_name() == "headless": control.button_up.emit()
-		else: _pointer_input(press)
-		var release: Tween = world.play_animation if play else world.settings_animation
-		while release.is_running() and release.get_total_elapsed_time() < 0.025: await app.get_tree().process_frame
-		if not check(key.position.z > rest.z - world.KEY_TRAVEL * 0.75, "Release immediately springs outward instead of dipping farther into the pocket: " + str([play, key.position.z, rest.z, world.play_held, world.settings_held, world.play_animation.is_running(), world.settings_animation.is_running() if world.settings_animation != null else false])): return false
-		await app.get_tree().create_timer(0.18).timeout
-		if not check(not app.busy and app.view == "menu" and key.position.is_equal_approx(rest), "Dragging off and releasing springs the key back without opening a menu or launching a match"): return false
-	for play in [true, false]:
-		var key: Node3D = world.play_key if play else world.settings_key
-		var rest: Vector3 = world.PLAY_CENTER if play else world.SETTINGS_CENTER
-		if play: world.click_play()
-		else: world.click_settings()
-		var animation: Tween = world.play_animation if play else world.settings_animation
-		var deepest := rest.z
-		var captured := false
-		while animation.is_running():
-			deepest = minf(deepest, key.position.z)
-			if not captured and key.position.z < rest.z - 0.015:
-				captured = true
-				if play and not check(world.play_activity_led.material_override.emission_enabled and world.play_activity_led.material_override.emission_energy_multiplier > 0.0, "PLAY briefly lights its teal activity dot while pressed"): return false
-				await capture("app-play-key-depressed" if play else "app-settings-key-depressed")
-			await app.get_tree().process_frame
-		if not check(deepest < rest.z - 0.018 and key.position.is_equal_approx(rest), "Each key visibly depresses and springs back to its pocket"): return false
+		_pointer_input(press)
+	await app.get_tree().create_timer(0.2).timeout
+	if not check(not app.busy and world.play_held and is_equal_approx(play.rotation.z, world.PLAY_TURN), "Mouse-down turns and holds PLAY before its action runs"): return false
+	await capture("app-play-key-held")
+	motion.position = Vector2(20, app.size.y * 0.45)
+	motion.global_position = motion.position
+	if headless: app.computer.start_button.mouse_exited.emit()
+	else: _pointer_input(motion)
 	await app.get_tree().process_frame
-	if not check(is_zero_approx(world.play_activity_led.material_override.emission_energy_multiplier), "The activity dot switches off after the press"): return false
-	if not capture_root.is_empty():
-		var home: Transform3D = world.camera.transform
-		var fov: float = world.camera.fov
-		world.camera.position = Vector3(-0.10, 0.20, 3.7)
-		world.camera.fov = 35.0
-		world.camera.look_at(Vector3(-0.03, -0.40, 0.86))
-		app.computer.header.hide()
-		app.computer.shelf.hide()
-		app.computer.atmosphere.hide()
-		await capture("app-molded-hardware-closeup")
-		world.camera.transform = home
-		world.camera.fov = fov
-		app.computer.header.show()
-		app.computer.shelf.show()
-		app.computer.atmosphere.show()
-		app.computer._position_play_button()
-		await app.get_tree().process_frame
-	return true
+	press.position = motion.position
+	press.global_position = motion.position
+	press.pressed = false
+	press.button_mask = 0
+	if headless: app.computer.start_button.button_up.emit()
+	else: _pointer_input(press)
+	await app.get_tree().create_timer(0.35).timeout
+	if not check(not app.busy and app.view == "menu" and is_zero_approx(play.rotation.z), "Dragging off PLAY springs it back without launching a match"): return false
+	# The other two knobs, by click and by wheel.
+	var first: String = app.selected_id
+	await click_control(app.computer.deck_knob)
+	if not await until(func(): return app.selected_id != first, "The deck knob selects the next disk"): return false
+	if not await until(func(): return is_equal_approx(world.dials[world.DECK_DIAL].rotation.z, wrapf(world.deck_angle, -PI, PI)), "The deck knob turns one step"): return false
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	app.computer.deck_knob.gui_input.emit(wheel)
+	if not await until(func(): return app.selected_id == first and app.selected_deck.get("legal", false), "Scrolling the deck knob back returns to the first disk"): return false
+	var bright: float = world.brightness
+	await click_control(app.computer.bright_knob)
+	if not check(not is_equal_approx(world.brightness, bright) and is_equal_approx(float(world.screen_material.get_shader_parameter("brightness")), world.brightness), "The top knob switches the screen brightness"): return false
+	await app.get_tree().create_timer(0.25).timeout
+	await capture("app-screen-dimmed")
+	await click_control(app.computer.bright_knob)
+	await app.get_tree().create_timer(0.25).timeout
+	return check(is_equal_approx(world.brightness, bright), "A second click restores the screen brightness")
 
 func settings_check() -> bool:
-	if not check(app.computer.settings_button.get_global_rect().get_center().x > app.start_button.get_global_rect().get_center().x, "The physical cog sits to the right of Play"): return false
+	if not check(app.computer.settings_button.get_global_rect().position.x >= app.computer.editor_button.get_global_rect().end.x and Rect2(Vector2.ZERO, app.size).encloses(app.computer.settings_button.get_global_rect()), "Settings sits beside Deck Editor in the header"): return false
 	await click_control(app.computer.settings_button)
 	await app.get_tree().create_timer(0.03).timeout
-	if not check(app.busy and app.computer.world.camera.transform.is_equal_approx(app.computer.world.home_transform) and app.computer.world.settings_key.position.z < app.computer.world.SETTINGS_CENTER.z - 0.005, "Settings waits at the home camera while the physical key completes its stroke"): return false
-	if not await until(func(): return app.computer.world.camera.position.distance_to(app.computer.world.home_transform.origin) > 0.01, "Settings zoom starts after key release"): return false
-	if not check(app.computer.world.settings_key.position.is_equal_approx(app.computer.world.SETTINGS_CENTER) and not app.computer.world.settings_animation.is_running(), "The settings key is fully raised before camera motion"): return false
-	if not check(app.computer.world.screen.scale.is_equal_approx(Vector3.ONE) and app.computer.world.screen.material_override == app.computer.world.crt_material, "Settings zoom keeps the glass inside the depth-tested physical monitor"): return false
+	if not await until(func(): return app.busy and not app.computer.world.at_home(), "Settings zooms into the monitor"): return false
 	await app.get_tree().create_timer(0.3).timeout
 	if not check(app.computer.world.animation.is_running() and float(app.computer.world.screen_material.get_shader_parameter("channel_progress")) > 0.0, "Settings zoom-in and CRT retune run together"): return false
 	await capture("app-settings-zoom")
-	if not check(app.computer.world.screen.scale.is_equal_approx(Vector3.ONE), "The monitor never stretches during the settings camera move"): return false
 	await app.get_tree().create_timer(0.25).timeout
 	await capture("app-settings-zoom-late")
 	if not await until(func(): return app.view == "settings" and not app.busy, "zoom into Commander match settings"): return false
@@ -595,7 +546,6 @@ func settings_check() -> bool:
 	if not await until(func(): return app.busy and app.computer.phase == "settings_exit" and float(app.computer.world.screen_material.get_shader_parameter("channel_progress")) > 0.0, "settings exit retunes the fullscreen CRT"): return false
 	if not check(app.view == "settings_transition" and app.computer.visible and app.settings_viewport != null and not app.computer.shelf.enabled, "Exit animation retains the settings frame and locks menu input until returning"): return false
 	if not check(app.computer.world.animation.is_running() and float(app.computer.world.screen_material.get_shader_parameter("clean_view")) < 1.0, "Exit CRT retune runs during the camera pullback"): return false
-	if not check(app.computer.world.screen.scale.is_equal_approx(Vector3.ONE) and app.computer.world.screen.material_override == app.computer.world.crt_material, "Settings exit retains the fixed physical glass and depth-tested bezel"): return false
 	await capture("app-match-settings-exit")
 	if not await until(func(): return app.view == "menu" and not app.busy, "save settings and zoom back out"): return false
 	var stored: Dictionary = preload("res://scripts/app/MatchPreferences.gd").read()
@@ -605,10 +555,9 @@ func settings_check() -> bool:
 	await app.get_tree().create_timer(0.2).timeout
 	await app.open_match_settings()
 	var world: Node3D = app.computer.world
-	var half: Vector2 = world.SCREEN_SIZE * 0.5
-	var top_left: Vector2 = world.camera.unproject_position(world.SCREEN_CENTER + Vector3(-half.x, half.y, 0))
-	var bottom_right: Vector2 = world.camera.unproject_position(world.SCREEN_CENTER + Vector3(half.x, -half.y, 0))
-	if not check(top_left.x < 0 and top_left.y < 0 and bottom_right.x > app.size.x and bottom_right.y > app.size.y and world.screen.scale.is_equal_approx(Vector3.ONE), "Fixed monitor glass covers a widescreen viewport at the fullscreen handoff"): return false
+	for corner in [Vector2.ZERO, Vector2(app.size.x, 0), Vector2(0, app.size.y), app.size]:
+		var on_glass: Vector2 = world.screen_uv(corner)
+		if not check(on_glass.x > 0.02 and on_glass.y > 0.02 and on_glass.x < 0.98 and on_glass.y < 0.98, "The glass covers a widescreen window at the fullscreen handoff: " + str([corner, on_glass])): return false
 	await capture("app-match-settings-16x9")
 	if not check(app.match_settings.deck_catalog.has("precon") and app.match_settings.catalog_request == -1 and app.match_settings.deck_pick_buttons[1].text == "Talrand, Sky Summoner", "Reopening settings reuses the catalog and shows the saved commander choice"): return false
 	app.match_settings.names[0].text_changed.emit("Discard this change")
@@ -635,7 +584,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	else: await click_control(app.start_button)
 	if not check(app.busy and app.computer.phase == "play_press", "Physical Play starts the key press before preparing artwork or loading the floppy"): return false
 	await app.get_tree().create_timer(0.03).timeout
-	if not check(app.computer.world.play_key.position.z < app.computer.world.PLAY_CENTER.z - 0.01 and not app.computer.world.disk.visible, "Play key visibly depresses before the floppy lifts"): return false
+	if not check(app.computer.world.dials[app.computer.world.PLAY_DIAL].rotation.z < -0.05 and not app.computer.world.disk.visible, "PLAY visibly turns before the floppy lifts"): return false
 	app._render_deck()
 	if not check(app.computer.phase == "play_press", "Background deck refresh cannot reset the PLAY release before a launch key exists"): return false
 	await capture("app-play-button-press")
@@ -646,7 +595,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	if is_instance_valid(app.confirm) and app.confirm.visible:
 		await capture("app-artwork-gate-failure")
 		return check(false, "Artwork gate blocked launch: " + app.confirm.dialog_text)
-	if not check(app.computer.world.play_key.position.is_equal_approx(app.computer.world.PLAY_CENTER) and not app.computer.world.play_animation.is_running(), "PLAY is fully raised before the floppy moves"): return false
+	if not check(is_zero_approx(app.computer.world.dials[app.computer.world.PLAY_DIAL].rotation.z), "PLAY has sprung back before the floppy moves"): return false
 	var key: String = app.launch_key
 	await app.get_tree().create_timer(0.6).timeout
 	await capture("app-deck-insertion")
@@ -666,7 +615,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	if not _console_safe(boot): return false
 	if not await until(func(): return app.computer.phase == "materializing", "completed loading bar reveals the board before camera movement"): return false
 	if not check(app.computer.world.play_down_at == press_started_at, "Launch waits for the original press instead of replaying the feedback after loading"): return false
-	if not check(boot.complete and boot.done_count == 6 and boot.value == 1 and boot.ready_age >= 0.65 and app.computer.world.camera.transform.is_equal_approx(app.computer.world.home_transform), "All boot stages complete and READY holds before the camera moves"): return false
+	if not check(boot.complete and boot.done_count == 6 and boot.value == 1 and boot.ready_age >= 0.65 and app.computer.world.at_home(), "All boot stages complete and READY holds before the camera moves"): return false
 	await app.get_tree().create_timer(0.4).timeout
 	await capture("app-board-materializing")
 	if not check(app.game.transition_preview and is_zero_approx(app.game.modal.modulate.a) and is_zero_approx(app.game.opening_hand.modulate.a), "Materialization shows the board grid instead of the pending hand/decision overlay"): return false
@@ -674,7 +623,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	for layer in app.game.get_children():
 		if layer is CanvasItem and layer != app.game.table_backdrop and layer != app.game.toast:
 			if not check(is_zero_approx(layer.modulate.a), "Only the grid is visible during materialization: " + str(layer.name)): return false
-	if not check(app.computer.phase == "materializing" and app.computer.world.camera.transform.is_equal_approx(app.computer.world.home_transform), "The board materializes on the stationary monitor"): return false
+	if not check(app.computer.phase == "materializing" and app.computer.world.at_home(), "The board materializes on the stationary monitor"): return false
 	if not await until(func(): return app.computer.phase == "zooming", "camera zoom starts after the board settles"): return false
 	if not await until(func(): return app.game.transition_reveal, "cards and UI begin fading only after the monitor zoom"): return false
 	if not check(not app.computer.visible and app.busy and app.game.get_parent() == app.game_surface.viewport and is_zero_approx(app.game.table_backdrop.cinematic_tint), "UI fades over the gray grid after the fullscreen handoff"): return false
@@ -688,7 +637,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	var disk: Node3D = app.computer.world.disk
 	if not check((disk.quaternion * Vector3.LEFT).dot(Vector3.FORWARD) > 0.999 and (disk.quaternion * Vector3.BACK).dot(Vector3.UP) > 0.999, "Floppy enters shutter-first with its label facing up"): return false
 	var drive: Node3D = app.computer.world
-	if not check(disk.position.x - disk.scale.y * 0.5 >= drive.DRIVE_OUTLINE[1].x + drive.DRIVE_INSET and disk.position.x + disk.scale.y * 0.5 <= drive.DRIVE_OUTLINE[0].x - drive.DRIVE_INSET and disk.scale.z * 0.04 < 0.08, "Floppy fits the centered drive mouth"): return false
+	if not check(is_equal_approx(disk.position.x, drive.DRIVE_CENTER.x) and disk.scale.y < drive.SLOT_WIDTH and disk.scale.z * 0.04 < 0.08, "Floppy fits the centered drive mouth"): return false
 	print("APP MATCH PID: ", app.match_pid)
 	var driver := Driver.new()
 	driver.ui = app.game
@@ -741,7 +690,7 @@ func leave_game() -> bool:
 	for tile in app.computer.tiles:
 		if tile.deck.id == app.computer.selected_id:
 			if not check(tile.cover_hidden and not tile.cover.visible, "Returning deck reserves an empty carousel slot, including after a resumed game"): return false
-	var held_board: Texture2D = app.computer.world.crt_material.get_shader_parameter("display_texture")
+	var held_board: Texture2D = app.computer.world.screen_material.get_shader_parameter("display_texture")
 	if not check(held_board != app.computer.monitor_view.get_texture(), "The game board stays on the CRT during deck ejection"): return false
 	if board_frame != null:
 		var captured := held_board.get_image()
@@ -758,7 +707,7 @@ func leave_game() -> bool:
 	await capture("app-disk-ejection")
 	await app.get_tree().create_timer(1.45).timeout
 	await capture("app-session-disk-ejection")
-	var tuning: float = app.computer.world.crt_material.get_shader_parameter("channel_progress")
+	var tuning: float = app.computer.world.screen_material.get_shader_parameter("channel_progress")
 	if not check(app.computer.phase == "session_ejecting" and app.computer.world.disk.visible and app.computer.session_disk.disk.cover_hidden and tuning > 0.0 and tuning < 1.0, "The monitor loses its signal while the session disk is physically ejecting"): return false
 	await capture("app-monitor-channel-change")
 	if not await until(func(): return app.game == retained and app.parked and app.view == "menu" and not app.busy, "live game set aside with its session disk"): return false
@@ -1151,7 +1100,7 @@ func run(root: Control) -> void:
 	if not await until(func(): return app.startup_done, "system check and CRT transition into the menu"): return
 	# The navigation checks below index the fixture decks; precons get their own checks.
 	app.computer.set_deck_filter("custom", false)
-	if not check(startup_seen[0] and app.computer.world.camera.transform.is_equal_approx(app.computer.world.home_transform) and app.computer.phase == "idle" and app.startup_progress.process_mode == Node.PROCESS_MODE_DISABLED, "Startup reaches the home camera and restores controls only after the monitor transition"): return
+	if not check(startup_seen[0] and app.computer.world.at_home() and app.computer.phase == "idle" and app.startup_progress.process_mode == Node.PROCESS_MODE_DISABLED, "Startup reaches the home camera and restores controls only after the monitor transition"): return
 	if not check(app.view == "menu" and app.game == null, "Opening the menu must not start a game"): return
 	await app.get_tree().process_frame
 	var left: Control = app.computer.party_terminal
@@ -1199,28 +1148,16 @@ func run(root: Control) -> void:
 		await capture("app-monitor-zoom"))
 	await capture("app-main-menu")
 	var original_dark_mode: bool = initial_dark_mode
-	app.computer.set_dark_mode(false, false, false)
-	# Mid-fade frame: the floor, backdrop and environment must blend without a horizon seam.
-	app.computer._apply_darkness(0.5)
-	await capture("app-main-menu-lighting-midpoint")
-	app.computer._apply_darkness(0.0)
-	await click_control(app.computer.light_switch)
-	await app.get_tree().create_timer(0.02).timeout
-	if not check(app.computer.dark_mode and app.computer.darkness > 0.0 and app.computer.darkness < 1.0, "Light switch animates room lighting rather than snapping"): return
-	await app.get_tree().create_timer(app.computer.LIGHTING_SECONDS + 0.2).timeout
-	if not check(is_equal_approx(app.computer.darkness, 1.0) and app.computer.world.monitor_light.light_energy > 0.0 and app.computer.world.room_environment.background_color.is_equal_approx(Color("111719")) and app.computer.room_backdrop.color.is_equal_approx(Color("111719")), "Dark room reaches deep charcoal with matching backdrop and physical monitor light"): return
-	var appearance := ConfigFile.new()
-	if not check(appearance.load(app.computer.APPEARANCE_PATH) == OK and appearance.get_value("room", "dark_mode") == true, "Lighting preference persists across launches"): return
-	await capture("app-main-menu-dark")
+	# Home is photographed at night: the saved room light belongs to the editor.
+	for editor_dark in [false, true]:
+		app.computer.set_dark_mode(editor_dark, false, false)
+		if not check(is_equal_approx(app.computer.darkness, 1.0) and not app.computer.light_switch.visible, "Home stays dark, without a light switch, in either editor mode"): return
+	app.computer.set_dark_mode(original_dark_mode, false, true)
 	app.get_window().size = Vector2i(1280, 800)
 	await app.get_tree().create_timer(0.2).timeout
 	await capture("app-main-menu-dark-1280")
-	if not check(Rect2(Vector2.ZERO, app.size).encloses(app.computer.light_switch.get_global_rect()), "Light switch fits the smaller window"): return
 	app.get_window().size = Vector2i(1600, 1000)
-	await click_control(app.computer.light_switch)
-	await app.get_tree().create_timer(app.computer.LIGHTING_SECONDS + 0.2).timeout
-	if not check(not app.computer.dark_mode and is_zero_approx(app.computer.darkness) and is_zero_approx(app.computer.world.monitor_light.light_energy), "Switching back restores daylight and removes monitor spill"): return
-	app.computer.set_dark_mode(original_dark_mode, false, true)
+	await app.get_tree().create_timer(0.2).timeout
 	if not capture_root.is_empty():
 		app.computer.tiles[app.computer.shelf.selected_index].cover.texture.get_image().save_png(capture_root.path_join("app-floppy-detail.png"))
 	await click_control(app.computer.tiles[1])
@@ -1255,18 +1192,14 @@ func run(root: Control) -> void:
 		var friends := [
 			{"name":"Maya", "kind":"friend", "avatar":2, "activity":"Editing a deck"},
 			{"name":"Rune", "kind":"friend", "avatar":3, "activity":"Offline"}]
-		var old_darkness: bool = app.computer.dark_mode
 		app.computer.party_terminal.present(party, "1/2 ready")
 		app.computer.friends_terminal.present(friends, "1 online", true)
 		app.party_host_button.text = "Stop hosting"
 		app.party_join_button.hide()
 		app.home_friends_button.text = "Manage friends"
-		app.computer.set_dark_mode(false, false, false)
 		await app.get_tree().create_timer(0.35).timeout
 		var activity: Label = right.rows.get_child(0).get_node("Text/Activity")
 		if not check(left.meter_values == Vector2i(1, 2) and is_equal_approx(left.ready_fraction, 0.5) and right.rows.get_child_count() == 2 and activity.size.x > 30, "Party readiness and readable friend presence animate into their terminal rows"): return
-		await capture("app-home-terminals-day")
-		app.computer.set_dark_mode(true, false, false)
 		party[1].ready = true
 		friends[1].activity = "In a lobby"
 		app.computer.party_terminal.present(party, "2/2 ready")
@@ -1277,7 +1210,6 @@ func run(root: Control) -> void:
 		await capture("app-home-terminals-night")
 		if not await party_invite_check(right): return
 		if not await bot_seat_check(left): return
-		app.computer.set_dark_mode(old_darkness, false, false)
 		print("PASS: computer menu preview (native materials, two window sizes, carousel clicks, swipe, depth and wrapping)")
 		app.get_tree().quit()
 		return
@@ -1296,7 +1228,6 @@ func run(root: Control) -> void:
 	print("EDITOR CLICK HANDLER: ", (Time.get_ticks_usec()-editor_click_start)/1000.0, " ms including input frames")
 	await app.get_tree().create_timer(0.18).timeout
 	if not check(app.computer.editor_progress > 0 and app.computer.editor_progress < 1 and app.computer.shelf.position.y < home_shelf_y, "Deck Editor scrolls the existing home carousel upward"): return
-	if not check(app.computer.atmosphere.position.y == app.computer.world_container.position.y, "Home speckles travel with the room instead of remaining over the editor"): return
 	if not check(app.computer.shelf.mode_transition and app.computer.shelf.mode_ghosts.any(func(ghost): return ghost.visible and ghost.modulate.a > 0 and ghost.modulate.a < 1), "Entering the finite editor fades visible wrapped edge disks instead of deleting them instantly"): return
 	if not check(is_equal_approx(app.computer.shelf.tiles[app.computer.shelf.selected_index].modulate.a, 1.0), "The shared selected floppy stays opaque during the layout change"): return
 	if not check(app.editor == null, "The first editor scroll begins before constructing or loading the editor"): return
@@ -1304,8 +1235,7 @@ func run(root: Control) -> void:
 	if not await until(func(): return app.editor != null and not app.editor.draft.is_empty() and not app.busy, "carousel deck editor"): return
 	if not check(not app.computer.shelf.mode_transition and app.computer.shelf.mode_ghosts.is_empty() and app.computer.shelf.retired_tiles.is_empty(), "Completed layout transitions release their temporary edge disks"): return
 	if not check(app.computer.shelf.position.y == 70 and app.computer.world_container.position.y < 0 and app.editor.draft.id == app.computer.selected_id, "The shared carousel selects the deck above its editor cards"): return
-	if not check(app.computer.atmosphere.get_global_rect().end.y < app.editor.card_scroll.get_global_rect().position.y, "The home speckle layer must clear the editor's card grid"): return
-	if not check(not app.computer.atmosphere.visible, "The completed editor transition clears speckles from the whole editor"): return
+	if not check(is_zero_approx(app.computer.world_container.modulate.a) and not app.computer.settings_button.visible, "The computer and its header button leave the editor clear"): return
 	if not check(_room_above_editor(), "The closer-framed computer clears the editor header completely"): return
 	print("EDITOR SETUP: ", app.last_editor_setup_ms, " ms; GRID: ", app.editor.last_card_render_ms, " ms")
 	if not check(app.editor.file_dialog == null and app.editor.images == app.images and app.editor.api == app.api, "First entry reuses shared services and defers filesystem UI"): return
@@ -1415,12 +1345,18 @@ func run(root: Control) -> void:
 	if not check(_room_above_editor(), "The enlarged computer also clears the editor at 1280x800"): return
 	var physical_card_scroll: Vector2 = app.editor.card_scroll.size * app.editor_surface.ui_scale
 	if not check(physical_card_scroll.x > 900 and physical_card_scroll.y > 240, "The editor keeps cards readable below the carousel at 1280x800"): return
-	app.computer.set_dark_mode(true, true, false)
+	app.computer.set_dark_mode(false, false, false)
+	if not check(app.computer.light_switch.visible and Rect2(Vector2.ZERO, app.size).encloses(app.computer.light_switch.get_global_rect()), "The light switch fits the editor's header"): return
+	await click_control(app.computer.light_switch)
 	await app.get_tree().process_frame
+	if not check(app.computer.dark_mode and app.computer.darkness < 1.0, "The light switch fades the editor rather than snapping"): return
 	if not check(app.editor.styled_darkness == 1.0, "Editor palette is applied once at the target darkness during the room fade"): return
 	await app.get_tree().create_timer(app.computer.LIGHTING_SECONDS + 0.15).timeout
 	await capture("app-deck-editor-dark-1280")
-	if not check(app.editor.darkness == 1.0, "Editor controls follow the home room's dark preference"): return
+	if not check(app.editor.darkness == 1.0, "Editor controls follow the room light"): return
+	var appearance := ConfigFile.new()
+	if not check(appearance.load(app.computer.APPEARANCE_PATH) == OK and appearance.get_value("room", "dark_mode") == true and is_equal_approx(app.computer.darkness, 1.0), "The editor's light persists across launches"): return
+	app.computer.set_dark_mode(original_dark_mode, false, true)
 	app.computer.set_dark_mode(false, false, false)
 	app.get_window().size = Vector2i(1600, 1000)
 	await app.get_tree().create_timer(0.3).timeout

@@ -17,14 +17,14 @@ signal deck_filter_changed
 const P = preload("res://scripts/ui/Palette.gd")
 const World = preload("res://scripts/app/ComputerWorld.gd")
 const Carousel = preload("res://scripts/app/DeckCarousel.gd")
-const DISPLAY_SIZE := Vector2i(1024, 744)
+const DISPLAY_SIZE := Vector2i(768, 768)
 ## Full light/dark room fade; a reversal mid-fade takes only the remaining share.
 const LIGHTING_SECONDS := 0.35
 ## Deck sources shown in the shared home/editor carousel.
 const DECK_FILTERS := [["all", "ALL"], ["custom", "CUSTOM"], ["precon", "PRECONS"]]
-const CRT_INK := Color("70d6bc")
-const CRT_DARK := Color("061712")
-const CRT_PANEL := Color("0b2320")
+const Console = preload("res://scripts/app/DeckConsole.gd")
+## The photographed room under the computer; the page behind it matches at home.
+const ROOM := Color("1d0e13")
 var images: Node
 var world: Node3D
 var world_view: SubViewport
@@ -70,7 +70,7 @@ var home_dialog_open := false
 func layout_home_terminals() -> void:
 	if party_terminal == null or shelf == null: return
 	var margin := 28.0 * ui_scale
-	var side := (size.x - size.y * 0.61) * 0.5
+	var side := computer_rect().position.x
 	var width := minf(320 * ui_scale, maxf(120, side - 2 * margin))
 	var available := shelf.position.y - 78 * ui_scale
 	var height := minf(340 * ui_scale, maxf(120, available))
@@ -102,12 +102,17 @@ var editor_button: Button
 var quit_button: Button
 var monitor_hovered := false
 var last_monitor_position := Vector2.ZERO
-var atmosphere: ColorRect
 var session_disk: Control
 var light_switch: Button
+var deck_knob: Button
+var bright_knob: Button
+var knob_tag: Label
 var menu_frame: Control
+## The editor's room light. Home is photographed at night and is always dark, so
+## `darkness` (what the shared controls show) blends from night to this.
 var dark_mode := false
-var darkness := 0.0
+var editor_darkness := 0.0
+var darkness := 1.0
 var lighting_animation: Tween
 var editor_surface: Control
 var editor_progress := 0.0
@@ -124,7 +129,7 @@ func _ready() -> void:
 	font.font_names = PackedStringArray(["Consolas", "Cascadia Mono", "DejaVu Sans Mono"])
 	theme.default_font = font
 	room_backdrop = ColorRect.new()
-	room_backdrop.color = Color("d9dfe2")
+	room_backdrop.color = ROOM
 	room_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	room_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(room_backdrop)
@@ -148,44 +153,51 @@ func _ready() -> void:
 	monitor_view = SubViewport.new()
 	monitor_view.size = DISPLAY_SIZE
 	monitor_view.disable_3d = true
+	monitor_view.transparent_bg = true
 	monitor_view.gui_embed_subwindows = true
 	monitor_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(monitor_view)
 	monitor_root = PanelContainer.new()
 	monitor_root.size = DISPLAY_SIZE
 	monitor_root.theme = _screen_theme(font)
-	monitor_root.add_theme_stylebox_override("panel", P.box(CRT_DARK, Color.TRANSPARENT, 0, 0))
+	monitor_root.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	monitor_view.add_child(monitor_root)
 	monitor_body = VBoxContainer.new()
 	monitor_body.add_theme_constant_override("separation", 13)
 	monitor_root.add_child(monitor_body)
 	world.set_display(monitor_view.get_texture())
 	start_button = Button.new()
-	start_button.name = "PhysicalPlayButton"
+	start_button.name = "PlayKnob"
 	start_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	start_button.tooltip_text = "Play selected deck"
 	start_button.z_index = 45
 	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
 		start_button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-	start_button.button_down.connect(func(): if phase == "idle" and not start_button.disabled: world.begin_key_press(true))
-	start_button.button_up.connect(func(): world.end_key_press(true))
+	start_button.button_down.connect(func(): if phase == "idle" and not start_button.disabled: world.begin_play_press())
+	start_button.button_up.connect(func(): world.end_play_press())
 	start_button.pressed.connect(func():
 		if phase == "idle": start_requested.emit())
-	start_button.mouse_entered.connect(func(): if phase == "idle": world.set_key_hover(true, true))
-	start_button.mouse_exited.connect(func(): world.set_key_hover(true, false))
+	start_button.mouse_entered.connect(_hover_knob.bind(start_button, World.PLAY_DIAL, "PLAY", true))
+	start_button.mouse_exited.connect(_hover_knob.bind(start_button, World.PLAY_DIAL, "PLAY", false))
 	add_child(start_button)
-	settings_button = Button.new()
-	settings_button.name = "PhysicalSettingsButton"
-	settings_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	settings_button.tooltip_text = "Commander match settings"
-	settings_button.z_index = 45
-	for state in ["normal", "hover", "pressed", "disabled", "focus"]: settings_button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-	settings_button.button_down.connect(func(): if phase == "idle" and not settings_button.disabled: world.begin_key_press(false))
-	settings_button.button_up.connect(func(): world.end_key_press(false))
-	settings_button.pressed.connect(func(): if phase == "idle": settings_requested.emit())
-	settings_button.mouse_entered.connect(func(): if phase == "idle": world.set_key_hover(false, true))
-	settings_button.mouse_exited.connect(func(): world.set_key_hover(false, false))
-	add_child(settings_button)
+	deck_knob = _knob("DeckKnob", World.DECK_DIAL, "NEXT DECK", func(): step_deck(1))
+	deck_knob.gui_input.connect(func(event: InputEvent):
+		if phase != "idle" or not event is InputEventMouseButton or not event.pressed: return
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP: step_deck(-1)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: step_deck(1)
+		else: return
+		deck_knob.accept_event())
+	bright_knob = _knob("BrightnessKnob", World.BRIGHT_DIAL, "BRIGHTNESS", func():
+		world.set_brightness(World.DIMMED if world.brightness > 0.8 else 1.0)
+		_save_appearance())
+	knob_tag = Label.new()
+	knob_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	knob_tag.z_index = 46
+	knob_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	knob_tag.add_theme_stylebox_override("normal", P.box(Color("1c070c"), Color("c9803f"), 3, 6))
+	knob_tag.add_theme_color_override("font_color", Console.INK)
+	knob_tag.hide()
+	add_child(knob_tag)
 	header = Control.new()
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -222,6 +234,9 @@ func _ready() -> void:
 		if editor_progress > 0.5: home_requested.emit()
 		else: editor_requested.emit())
 	header.add_child(editor_button)
+	settings_button = _outside_button("SETTINGS", func(): settings_requested.emit())
+	settings_button.tooltip_text = "Commander match settings"
+	header.add_child(settings_button)
 	quit_button = _outside_button("→  QUIT", func(): quit_requested.emit())
 	header.add_child(quit_button)
 	for option in DECK_FILTERS:
@@ -231,7 +246,7 @@ func _ready() -> void:
 		header.add_child(filter_button)
 	light_switch = preload("res://scripts/app/LightSwitch.gd").new()
 	light_switch.pressed.connect(func():
-		if phase == "idle": set_dark_mode(not dark_mode))
+		if phase == "idle" and editor_progress > 0.5: set_dark_mode(not dark_mode))
 	header.add_child(light_switch)
 	set_forge_connected(false)
 	shelf = Carousel.new()
@@ -251,18 +266,10 @@ func _ready() -> void:
 	mouse_exited.connect(_clear_monitor_hover)
 	header.mouse_entered.connect(_clear_monitor_hover)
 	shelf.mouse_entered.connect(_clear_monitor_hover)
-	atmosphere = ColorRect.new()
-	atmosphere.name = "MenuAtmosphere"
-	atmosphere.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	atmosphere.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	atmosphere.z_index = 100
-	var finish := ShaderMaterial.new()
-	finish.shader = preload("res://scripts/app/MenuAtmosphere.gdshader")
-	atmosphere.material = finish
-	add_child(atmosphere)
 	var appearance := ConfigFile.new()
 	if appearance.load(APPEARANCE_PATH) == OK:
 		dark_mode = bool(appearance.get_value("room", "dark_mode", false))
+		world.set_brightness(World.DIMMED if bool(appearance.get_value("room", "screen_dimmed", false)) else 1.0, false)
 		var saved_filter := str(appearance.get_value("library", "filter", "all"))
 		if filter_buttons.has(saved_filter):
 			deck_filter = saved_filter
@@ -282,28 +289,31 @@ func set_dark_mode(enabled: bool, animated: bool = true, persist: bool = true) -
 	if animated:
 		var target := 1.0 if enabled else 0.0
 		lighting_animation = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		lighting_animation.tween_method(_apply_darkness, darkness, target, maxf(0.1, LIGHTING_SECONDS * absf(target - darkness)))
-	else: _apply_darkness(1.0 if enabled else 0.0)
+		lighting_animation.tween_method(_light_editor, editor_darkness, target, maxf(0.1, LIGHTING_SECONDS * absf(target - editor_darkness)))
+	else: _light_editor(1.0 if enabled else 0.0)
 	if persist:
 		_save_appearance()
 
 func _save_appearance() -> void:
 	var appearance := ConfigFile.new()
 	appearance.set_value("room", "dark_mode", dark_mode)
+	appearance.set_value("room", "screen_dimmed", world.brightness < 0.8)
 	appearance.set_value("library", "filter", saved_deck_filter)
 	appearance.save(APPEARANCE_PATH)
+
+func _light_editor(value: float) -> void:
+	editor_darkness = value
+	_apply_darkness(lerpf(1.0, editor_darkness, editor_progress))
 
 func _apply_darkness(value: float) -> void:
 	darkness = value
 	if is_instance_valid(party_terminal): party_terminal.darkness = value
 	if is_instance_valid(friends_terminal): friends_terminal.darkness = value
-	room_backdrop.color = Color("d9dfe2").lerp(Color("111719"), value)
-	world.set_room_darkness(value)
+	room_backdrop.color = ROOM.lerp(Color("d9dfe2").lerp(Color("111719"), editor_darkness), smoothstep(0.1, 0.8, editor_progress))
 	light_switch.darkness = value
 	menu_frame.darkness = value
-	atmosphere.material.set_shader_parameter("darkness", value)
 	if shelf != null: shelf.darkness = value
-	for button in [editor_button, quit_button]:
+	for button in [editor_button, settings_button, quit_button]:
 		button.add_theme_color_override("font_color", Color("334d58").lerp(Color("b8cecb"), value))
 		button.add_theme_color_override("font_hover_color", Color("203d48").lerp(Color("e2f2ef"), value))
 		button.add_theme_color_override("font_pressed_color", Color("203d48").lerp(Color("e2f2ef"), value))
@@ -396,27 +406,21 @@ func _input(event: InputEvent) -> void:
 	else: return
 	get_viewport().set_input_as_handled()
 
-func _process(_delta: float) -> void:
-	if atmosphere == null or world.camera == null or world_view.size.x <= 0 or world_view.size.y <= 0: return
-	var upper: Vector2 = (world.camera.unproject_position(world.screen_point(Vector2.ZERO)) + world_container.position) / Vector2(world_view.size)
-	var lower: Vector2 = (world.camera.unproject_position(world.screen_point(Vector2.ONE)) + world_container.position) / Vector2(world_view.size)
-	atmosphere.material.set_shader_parameter("monitor_rect", Vector4(upper.x, upper.y, lower.x - upper.x, lower.y - upper.y))
-
 func _screen_theme(font: Font) -> Theme:
 	var result := Theme.new()
 	var terminal_font := font.duplicate() as SystemFont
 	terminal_font.font_weight = 600
 	result.default_font = terminal_font
 	result.default_font_size = 32
-	result.set_color("font_color", "Label", CRT_INK)
-	result.set_color("font_shadow_color", "Label", Color(0.12, 0.55, 0.49, 0.35))
+	result.set_color("font_color", "Label", Console.INK)
+	result.set_color("font_shadow_color", "Label", Color(0.45, 0.12, 0.06, 0.35))
 	result.set_constant("shadow_offset_x", "Label", 1)
 	result.set_constant("shadow_offset_y", "Label", 1)
 	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
 		for kind in ["Button", "OptionButton"]:
-			result.set_stylebox(state, kind, P.box(CRT_DARK if state != "hover" else CRT_PANEL, Color.TRANSPARENT, 0, 8))
-			result.set_color("font_color" if state == "normal" else "font_" + state + "_color", kind, CRT_INK if state != "disabled" else Color("39756e"))
-	result.set_stylebox("separator", "HSeparator", P.box(Color("2c8178"), Color.TRANSPARENT, 0, 0))
+			result.set_stylebox(state, kind, P.box(Color.TRANSPARENT if state != "hover" else Color(Console.PANEL, 0.6), Color.TRANSPARENT, 0, 8))
+			result.set_color("font_color" if state == "normal" else "font_" + state + "_color", kind, Console.INK if state != "disabled" else Console.EDGE)
+	result.set_stylebox("separator", "HSeparator", P.box(Console.EDGE, Color.TRANSPARENT, 0, 0))
 	return result
 
 func _outside_label(text: String, font_size: int) -> Label:
@@ -543,14 +547,20 @@ func _layout() -> void:
 	forge_star.custom_minimum_size = Vector2(14, 14) * ui_scale
 	forge_star.queue_redraw()
 	badge_row.get_child(1).add_theme_font_size_override("font_size", roundi(13 * ui_scale))
-	for button in [editor_button, quit_button] + filter_buttons.values():
+	for button in [editor_button, settings_button, quit_button] + filter_buttons.values():
 		button.add_theme_font_size_override("font_size", roundi(13 * ui_scale))
 	editor_button.size = Vector2(148, 26) * ui_scale
 	editor_button.position = Vector2((size.x - editor_button.size.x) * 0.5, top)
+	settings_button.size = Vector2(98, 26) * ui_scale
+	settings_button.position = Vector2(editor_button.position.x + editor_button.size.x + 8 * ui_scale, top)
+	settings_button.modulate.a = 1.0 - smoothstep(0.0, 0.5, editor_progress)
+	settings_button.visible = editor_progress < 0.5
 	quit_button.size = Vector2(90, 26) * ui_scale
 	quit_button.position = Vector2(size.x - quit_button.size.x - margin, top)
 	light_switch.size = Vector2(104, 34) * ui_scale
 	light_switch.position = Vector2(quit_button.position.x - light_switch.size.x - 16 * ui_scale, top - 4 * ui_scale)
+	light_switch.modulate.a = smoothstep(0.5, 1.0, editor_progress)
+	light_switch.visible = editor_progress > 0.5
 	light_switch.queue_redraw()
 	var filter_x := margin if compact else forge_badge.position.x + forge_badge.size.x + 12 * ui_scale
 	for option in DECK_FILTERS:
@@ -558,7 +568,7 @@ func _layout() -> void:
 		filter_button.size = Vector2(52 if option[0] == "all" else 82, 26) * ui_scale
 		filter_button.position = Vector2(filter_x, top + (36 * ui_scale if compact else 0.0))
 		filter_x += filter_button.size.x + 4 * ui_scale
-	menu_frame.align_header([forge_badge, editor_button, quit_button, light_switch] + filter_buttons.values(), editor_button.get_rect().get_center().y)
+	menu_frame.align_header([forge_badge, editor_button, settings_button, quit_button, light_switch].filter(func(control): return control.visible) + filter_buttons.values(), editor_button.get_rect().get_center().y)
 	var editor_height := clampf(size.y * 0.26, 176, 232 * ui_scale)
 	var home_height := clampf(size.y * lerpf(0.38, 0.42, large), lerpf(290, 340, large), lerpf(390, 820, large))
 	var height := lerpf(home_height, editor_height, editor_progress)
@@ -567,10 +577,10 @@ func _layout() -> void:
 	shelf.night_visibility = 1.0 - smoothstep(0.2, 0.85, editor_progress)
 	# Clear the closer-framed case and its contact shadow above the editor.
 	world_container.position.y = -travel-200*ui_scale*editor_progress
-	if is_instance_valid(atmosphere):
-		atmosphere.position.y = world_container.position.y
-		atmosphere.material.set_shader_parameter("home_visibility",1.0-smoothstep(0.25,0.85,editor_progress))
-		atmosphere.visible = editor_progress < 1.0
+	world_container.modulate.a = 1.0 - smoothstep(0.15, 0.75, editor_progress)
+	if size.y > 0.0: world.set_home_view(_home_view())
+	var room_light := lerpf(1.0, editor_darkness, editor_progress)
+	if editor_progress > 0.0 or not is_equal_approx(room_light, darkness): _apply_darkness(room_light)
 	shelf.position = Vector2(0, home_top-travel)
 	shelf.minimum_disk_height = lerpf(lerpf(210, 250, large), 140, editor_progress)
 	shelf.maximum_disk_height = lerpf(lerpf(315, 680, large), 196 * ui_scale, editor_progress)
@@ -588,22 +598,72 @@ func _layout() -> void:
 	layout_home_terminals()
 	_position_play_button.call_deferred()
 
+## Where the photographed computer stands at home: under the header, with its
+## drive clear of the selected floppy, and room for the desk units beside it.
+func computer_rect() -> Rect2:
+	var large := ui_scale - 1.0
+	var home_height := clampf(size.y * lerpf(0.38, 0.42, large), lerpf(290, 340, large), lerpf(390, 820, large))
+	var top := 52.0 * ui_scale
+	var height := maxf(120.0, size.y - home_height - 6.0 - top)
+	var width := height * World.DEVICE.size.aspect()
+	var widest := maxf(size.x * 0.4, size.x - 2.0 * 250.0 * ui_scale)
+	if width > widest:
+		width = widest
+		height = width / World.DEVICE.size.aspect()
+	return Rect2((size.x - width) * 0.5, top, width, height)
+
+func _home_view() -> Rect2:
+	var computer := computer_rect()
+	var pixels := World.DEVICE.size.x / computer.size.x
+	return Rect2(World.DEVICE.position - computer.position * pixels, size * pixels)
+
+func _knob(knob_name: String, dial: int, tag: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.name = knob_name
+	button.accessibility_name = tag.capitalize()
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.z_index = 45
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]: button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	button.pressed.connect(func(): if phase == "idle": action.call())
+	button.mouse_entered.connect(_hover_knob.bind(button, dial, tag, true))
+	button.mouse_exited.connect(_hover_knob.bind(button, dial, tag, false))
+	add_child(button)
+	return button
+
+## The photograph cannot carry new lettering, so a knob names itself on hover.
+func _hover_knob(button: Button, dial: int, tag: String, hot: bool) -> void:
+	if hot and phase != "idle": return
+	world.set_dial_hover(dial, hot)
+	knob_tag.visible = hot
+	if not hot: return
+	knob_tag.text = tag
+	knob_tag.add_theme_font_size_override("font_size", roundi(12 * ui_scale))
+	knob_tag.reset_size()
+	knob_tag.position = Vector2(button.position.x + (button.size.x - knob_tag.size.x) * 0.5, button.position.y - knob_tag.size.y - 4 * ui_scale)
+
+func step_deck(direction: int) -> void:
+	if not shelf.enabled or decks.size() < 2: return
+	shelf.step(direction)
+	world.step_deck_dial(direction)
+
+func _hide_knobs() -> void:
+	knob_tag.hide()
+	for button in [start_button, deck_knob, bright_knob]: button.hide()
+
 func _position_play_button() -> void:
 	if start_button == null or phase != "idle": return
-	start_button.visible = editor_progress < 0.01
-	var bounds: Rect2 = world.play_button_rect()
-	start_button.position = bounds.position
-	start_button.size = bounds.size
-	settings_button.visible = editor_progress < 0.01
-	var settings_bounds: Rect2 = world.settings_button_rect()
-	settings_button.position = settings_bounds.position
-	settings_button.size = settings_bounds.size
+	var knobs := {World.PLAY_DIAL: start_button, World.DECK_DIAL: deck_knob, World.BRIGHT_DIAL: bright_knob}
+	for dial in knobs:
+		var bounds: Rect2 = world.dial_rect(dial)
+		knobs[dial].visible = editor_progress < 0.01
+		knobs[dial].position = bounds.position
+		knobs[dial].size = bounds.size
 
 func zoom_into_settings(texture: Texture2D) -> void:
 	phase = "settings_transition"
 	shelf.enabled = false
-	start_button.hide()
-	settings_button.hide()
+	_hide_knobs()
 	_clear_monitor_hover()
 	normal_body.show()
 	boot_body.hide()
@@ -611,8 +671,7 @@ func zoom_into_settings(texture: Texture2D) -> void:
 	fade.tween_property(header, "modulate:a", 0.0, 0.2)
 	fade.tween_property(shelf, "modulate:a", 0.0, 0.2)
 	if is_instance_valid(session_disk): fade.tween_property(session_disk, "modulate:a", 0.0, 0.2)
-	fade.tween_property(atmosphere.material, "shader_parameter/strength", 0.0, 1.1)
-	await world.zoom_into_settings(monitor_view.get_texture(), size, texture)
+	await world.zoom_into(monitor_view.get_texture(), size, texture)
 	phase = "settings"
 
 func zoom_out_of_settings(texture: Texture2D) -> void:
@@ -620,7 +679,7 @@ func zoom_out_of_settings(texture: Texture2D) -> void:
 	# Start pulling back immediately; retune to the console during the move.
 	normal_body.show()
 	boot_body.hide()
-	await world.zoom_out_settings(texture, size, monitor_view.get_texture())
+	await world.zoom_out(texture, size, 0.95, monitor_view.get_texture())
 
 func set_editor_mode(enabled: bool) -> void:
 	if enabled and (not search_query.is_empty() or search_focused):
@@ -631,7 +690,7 @@ func set_editor_mode(enabled: bool) -> void:
 	phase = "editor_transition"
 	shelf.enabled = false
 	shelf.begin_editor_transition(enabled)
-	start_button.hide()
+	_hide_knobs()
 	if editor_animation != null: editor_animation.kill()
 	editor_animation = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	editor_animation.tween_method(func(value):
@@ -677,7 +736,7 @@ func begin_launch(deck: Dictionary, setup: Dictionary) -> void:
 	inserted = false
 	normal_body.show()
 	boot_body.hide()
-	await world.wait_for_key_feedback(true)
+	await world.wait_for_play_feedback()
 	if phase != "pressing": return
 	phase = "inserting"
 	var tile: Control = null
@@ -721,7 +780,6 @@ func zoom_into_game(texture: Texture2D) -> void:
 	fade.tween_property(header, "modulate:a", 0.0, 0.2)
 	fade.tween_property(shelf, "modulate:a", 0.0, 0.2)
 	if is_instance_valid(session_disk): fade.tween_property(session_disk, "modulate:a", 0.0, 0.2)
-	fade.tween_property(atmosphere.material, "shader_parameter/strength", 0.0, 1.1)
 	await world.zoom_into(texture, size)
 	phase = "playing"
 
@@ -735,7 +793,6 @@ func reset_launch() -> void:
 	world.set_display(monitor_view.get_texture())
 	header.modulate.a = 1.0
 	shelf.modulate.a = 1.0
-	(atmosphere.material as ShaderMaterial).set_shader_parameter("strength", 1.0)
 	for tile in tiles: tile.hide_cover(false)
 	if normal_body != null: normal_body.show()
 	if boot_body != null: boot_body.hide()
@@ -747,16 +804,14 @@ func prepare_startup_pullback(texture: Texture2D) -> void:
 	world.set_play_enabled(false)
 	header.modulate.a = 0.0
 	shelf.modulate.a = 0.0
-	atmosphere.material.set_shader_parameter("strength", 0.0)
-	world.prepare_startup_pullback(texture, size)
+	world.prepare_zoom_out(texture, size)
 
 func pullback_startup(texture: Texture2D) -> void:
 	startup_pullback_started.emit()
 	var reveal := create_tween().set_parallel(true)
-	reveal.tween_property(atmosphere.material, "shader_parameter/strength", 1.0, 1.65)
 	reveal.tween_property(header, "modulate:a", 1.0, 0.5).set_delay(0.9)
 	reveal.tween_property(shelf, "modulate:a", 1.0, 0.55).set_delay(1.0)
-	await world.pullback_startup()
+	await world.zoom_out(texture, size, 1.65)
 	phase = "startup_console"
 	await world.change_channel(monitor_view.get_texture())
 	phase = "idle"
@@ -781,7 +836,6 @@ func return_to_carousel(texture: Texture2D, resume_info: Dictionary = {}, erasin
 	var fade := create_tween().set_parallel(true)
 	fade.tween_property(header, "modulate:a", 1.0, 0.25)
 	fade.tween_property(shelf, "modulate:a", 1.0, 0.25)
-	fade.tween_property(atmosphere.material, "shader_parameter/strength", 1.0, 0.4)
 	if erasing:
 		# Erase plays on the CRT only: no floppy is ejected.
 		for tile in tiles: tile.hide_cover(false)
@@ -827,7 +881,7 @@ func format_session_disk(stopped: Callable) -> void:
 	format_info = session_disk.info.duplicate(true)
 	format_cleanup = stopped
 	shelf.enabled = false
-	for button in [start_button, settings_button, editor_button, light_switch]: button.disabled = true
+	for button in [start_button, deck_knob, settings_button, editor_button, light_switch]: button.disabled = true
 	world.set_play_enabled(false)
 	session_disk.resume_button.disabled = true
 	session_disk.end_button.disabled = true
@@ -857,12 +911,10 @@ func finish_session_format() -> void:
 	world.drive_activity = 0.0
 	world.working = false
 	world.disk.hide()
-	world._set_label_erase(0.0)
-	world.disk_face.material_override = world.disk_night_material if darkness > 0.0 else world.disk_day_material
 	set_session_info({})
 	if normal_body != null: normal_body.show()
 	if boot_body != null: boot_body.hide()
-	for button in [settings_button, editor_button, light_switch]: button.disabled = false
+	for button in [deck_knob, settings_button, editor_button, light_switch]: button.disabled = false
 	shelf.enabled = true
 	phase = "idle"
 
@@ -923,7 +975,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			accept_event()
 			return
 		if event.keycode in [KEY_LEFT, KEY_RIGHT]:
-			shelf.step(1 if event.keycode == KEY_RIGHT else -1)
+			step_deck(1 if event.keycode == KEY_RIGHT else -1)
 			accept_event()
 			return
 	if editor_progress < 0.01 and monitor_view.gui_get_focus_owner() != null:

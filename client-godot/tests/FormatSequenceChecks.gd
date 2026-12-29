@@ -9,7 +9,7 @@ func run(driver: RefCounted) -> bool:
 	var info := {"name": "Atraxa menu test", "turn": 7, "phase": "Main 1", "life": 32}
 	for dimensions in [Vector2i(1280, 800), Vector2i(1600, 1000)]:
 		app.get_window().size = dimensions
-		for night in [false, true]:
+		for night in [true]: # Home has one room light
 			menu.set_dark_mode(night, false, false)
 			menu.set_session_info(info)
 			await app.get_tree().create_timer(0.15).timeout

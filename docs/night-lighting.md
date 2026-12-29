@@ -1,5 +1,7 @@
 # Home screen night lighting
 
+> **Superseded:** this describes the earlier procedural computer. Home now uses the baked Astra computer; see [computer menu](computer-menu.md).
+
 Dark mode uses the existing `ComputerMenu.set_dark_mode` / `_apply_darkness` transition and saved preference. `LightSwitch.gd` remains its input/display control. No geometry, camera path, key timing, carousel motion, boot sequencing or monitor content was changed for this work. Light mode retains its original lights, original floor material and unshaded disk presentation.
 
 ## Final lighting

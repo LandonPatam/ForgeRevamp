@@ -42,7 +42,6 @@ Changed files:
 | `scripts/app/ComputerMenu.gd` | Shared format sequence after normal home return; drive-contact terminal swap, input locks, final hold/console restoration and interruption cleanup. |
 | `scripts/app/ComputerWorld.gd` | Existing insertion accepts a format presentation flag; local strike-through uniform and amber log-driven LED. Old erosion launch removed. |
 | `scripts/app/SessionDisk.gd` | Separately positioned state lines provide stable presentation coordinates for the four strike-throughs. |
-| `scripts/app/InsertionNightLighting.gdshader` | Four animated local strokes; zero-effect defaults preserve normal insertion. |
 | `scripts/app/MatchBootLog.gd` | Extracted header/row drawing and configurable typing timings/caps; normal boot defaults stay identical. |
 | `scripts/app/FormatLog.gd` | Small boot-terminal subclass for session erase metadata, shared block meter, cleanup gate and warned timeout. |
 | `scripts/app/DiskDisintegration.gd` | Retired, including its procedural audio generator; old unit check retired too. |
