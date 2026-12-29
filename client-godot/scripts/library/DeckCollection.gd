@@ -460,7 +460,7 @@ func _resize() -> void:
 	card_grid.columns = mini(preferred_columns, max_columns) if preferred_columns > 0 else maxi(1, ceili((width+15) / (automatic_width+15)))
 	var card_width := floorf((width - 15 * (card_grid.columns - 1)) / card_grid.columns)
 	for child in card_grid.get_children():
-		if child is Tile: child.custom_minimum_size = Vector2(card_width, card_width * 1.4 + 47)
+		if child is Tile: child.custom_minimum_size = Vector2(card_width, ceilf(card_width * 1.4))
 
 func _clear(parent: Node) -> void:
 	for child in parent.get_children():
@@ -724,7 +724,7 @@ func _render_cards(append_from: int = 0, keep_scroll: bool = false) -> void:
 		if reused: pool_root.remove_child(tile)
 		tile.card = card
 		tile.images = images
-		tile.ink = Color("304a55").lerp(Color("d5e6e3"), darkness)
+		tile.show_caption = false
 		tile.reset_motion()
 		if reused: tile.texture = images.request_texture(card)
 		tile.tooltip_text = card.name + "\n" + card.get("section", card.typeLine)
@@ -733,7 +733,6 @@ func _render_cards(append_from: int = 0, keep_scroll: bool = false) -> void:
 				if not overlay.visible and not context_menu.visible: _inspect(card))
 			tile.context_requested.connect(_card_context)
 		card_grid.add_child(tile)
-		tile.refresh_caption()
 		tile.show()
 		tile.queue_redraw()
 		if keep_scroll and flashes < 6 and int(card.quantity) != old_quantities.get([card.section, card.key], 0):
