@@ -52,9 +52,9 @@ func _ready() -> void:
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.max_lines_visible = 3
 	details.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	details.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	details.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	details.add_theme_font_size_override("font_size", 16)
-	details.add_theme_color_override("font_color", Color("b9a6cf"))
+	details.add_theme_color_override("font_color", Color("38525b"))
 	details.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(details)
 	end_button = Button.new()
@@ -79,25 +79,20 @@ func update_info(value: Dictionary) -> void:
 		values[1] = "%d PLAYERS" % int(info.players)
 		values[2] = Time.get_date_string_from_unix_time(int(float(info.saved) / 1000.0))
 	for index in range(state_lines.size()): state_lines[index].text = values[index]
-	details.text = "RESUME GAME\nTurn %d\n%s" % [int(info.get("turn", 1)), str(info.get("phase", ""))]
+	details.text = "RESUME GAME\nTurn %d · %s\n%s" % [int(info.get("turn", 1)), str(info.get("phase", "")), name_value]
 	if reconnect: details.text = "REJOIN ONLINE GAME\n" + name_value
 	resume_button.tooltip_text = str(info.get("decision", "Resume the same live game"))
 	disk.face_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	disk.queue_redraw()
 
-## The floppy on the left, what it holds and End Game beside it.
 func _layout() -> void:
 	if disk == null: return
-	var side := size.y
-	resume_button.size = Vector2(side, side)
-	disk.size = Vector2(side, side)
-	var unit := side / 150.0
-	var left := side + 14 * unit
-	var width := maxf(60.0, size.x - left)
-	var font_size := roundi(clampf(15 * unit, 11.0, width / 8.0))
-	details.add_theme_font_size_override("font_size", font_size)
-	end_button.add_theme_font_size_override("font_size", font_size)
-	details.position = Vector2(left, 6 * unit)
-	details.size = Vector2(width, 88 * unit)
-	end_button.position = Vector2(left, 104 * unit)
-	end_button.size = Vector2(minf(width, 150 * unit), 34 * unit)
+	resume_button.size = Vector2(size.x, size.x)
+	disk.size = Vector2(size.x, size.x)
+	var ui_scale := maxf(1.0, size.x / 235.0)
+	details.add_theme_font_size_override("font_size", roundi(16 * ui_scale))
+	end_button.add_theme_font_size_override("font_size", roundi(16 * ui_scale))
+	details.position = Vector2(0, size.x + 8 * ui_scale)
+	details.size = Vector2(size.x, 76 * ui_scale)
+	end_button.position = Vector2(22 * ui_scale, size.x + 88 * ui_scale)
+	end_button.size = Vector2(size.x - 44 * ui_scale, 34 * ui_scale)

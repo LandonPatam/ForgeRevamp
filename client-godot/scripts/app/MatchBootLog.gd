@@ -194,5 +194,5 @@ func _draw() -> void:
 		var cursor_x := minf(686, 72 + get_theme_default_font().get_string_size(footer, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x)
 		draw_rect(Rect2(cursor_x, 635, 16, 24), Console.INK)
 	if complete and value >= 1 and ready_age < 0.12:
-		draw_rect(Rect2(Vector2.ZERO, Console.DESIGN_SIZE), Color(0.32, 0.88, 0.76, (1.0 - ready_age / 0.12) * 0.12))
+		draw_rect(Rect2(Vector2.ZERO, Console.DESIGN_SIZE), Color(1.0, 0.82, 0.55, (1.0 - ready_age / 0.12) * 0.12))
 	draw_set_transform(Vector2.ZERO)

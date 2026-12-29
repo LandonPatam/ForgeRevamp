@@ -68,7 +68,6 @@ var net: Node
 var social: Node
 var party_host_button: Button
 var party_join_button: Button
-var party_invite_button: Button
 var home_friends_button: Button
 var home_party_ready := false
 var last_social_input := 0
@@ -92,11 +91,9 @@ var online_table := false
 func _process(delta: float) -> void:
 	if is_instance_valid(computer) and is_instance_valid(computer.party_terminal):
 		var terminals_visible: bool = not busy and computer.phase == "idle" and view in ["menu", "commander"]
-		# The monitors stay lit through launches and returns; only their menus close.
+		computer.party_terminal.visible = terminals_visible
 		if is_instance_valid(bot_picker) and not terminals_visible: bot_picker.close()
-		if not terminals_visible:
-			computer.party_terminal.set_join_open(false)
-			computer.friends_terminal.set_friends_open(false)
+		computer.friends_terminal.visible = terminals_visible
 		computer.home_dialog_open = (is_instance_valid(confirm) and confirm.visible) or is_instance_valid(bot_picker)
 	if social != null and not social.me.is_empty():
 		var activity := "Menu"
@@ -382,19 +379,22 @@ func _build_home_terminals() -> void:
 	computer.party_terminal = terminal.new()
 	computer.friends_terminal = terminal.new()
 	for panel in [computer.party_terminal, computer.friends_terminal]:
-		computer.mount_terminal(panel)
+		panel.z_index = 105
+		panel.hide()
+		computer.add_child(panel)
+		panel.darkness = computer.darkness
 		panel.extent_changed.connect(computer.layout_home_terminals, CONNECT_DEFERRED)
 	computer.party_terminal.heading.text = "PARTY"
 	computer.friends_terminal.heading.text = "FRIENDS"
-	party_host_button = computer.cabinet_key("host", "Host", _home_host)
-	party_join_button = computer.cabinet_key("join", "Join", _home_join)
+	computer.friends_terminal.facing = -1.0
+	party_host_button = computer.party_terminal.button("Host", _home_host)
+	party_join_button = computer.party_terminal.button("Join", _home_join)
 	computer.party_terminal.configure_join(preload("res://scripts/app/MatchPreferences.gd").last_server())
 	computer.party_terminal.join_submitted.connect(_submit_home_join)
 	computer.party_terminal.seat_pressed.connect(_seat_pressed)
 	computer.party_terminal.seat_menu.connect(_open_bot_decks)
 	computer.friends_terminal.friend_action.connect(_party_action)
-	home_friends_button = computer.cabinet_key("manage", "Manage", _open_home_friends)
-	party_invite_button = computer.cabinet_key("invite", "Invite", _copy_party_address)
+	home_friends_button = computer.friends_terminal.button("Manage", _open_home_friends)
 	computer.friends_terminal.friends_open_changed.connect(_update_home_terminals)
 	computer.layout_home_terminals()
 	_update_home_terminals()
@@ -425,8 +425,6 @@ func _update_home_terminals() -> void:
 	party_join_button.visible = not net.is_hosting()
 	party_host_button.disabled = not online or is_instance_valid(game) or parked
 	party_join_button.disabled = party_host_button.disabled
-	party_invite_button.disabled = not net.is_hosting() or net.share_address().is_empty()
-	party_invite_button.tooltip_text = "Host a party first" if party_invite_button.disabled else "Copy your party's address for a friend"
 	computer.party_terminal.set_join_available(not party_join_button.disabled and net.is_idle())
 	var friends: Array = social.people.filter(func(person): return person.kind != "blocked")
 	var actions := _party_actions(friends, seats)
@@ -599,13 +597,6 @@ func _party_invitation(friend: String) -> void:
 	fade.tween_interval(7.0)
 	fade.tween_property(invite_toast, "modulate:a", 0.0, 0.4)
 	fade.tween_callback(invite_toast.queue_free)
-
-func _copy_party_address() -> void:
-	if not net.is_hosting() or net.share_address().is_empty(): return
-	DisplayServer.clipboard_set(net.share_address())
-	party_invite_button.text = "Copied"
-	await get_tree().create_timer(1.4).timeout
-	if is_instance_valid(party_invite_button): party_invite_button.text = "Invite"
 
 func _home_host() -> void:
 	if busy or parked or game != null or not online: return

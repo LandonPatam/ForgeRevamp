@@ -17,7 +17,6 @@ signal deck_filter_changed
 const P = preload("res://scripts/ui/Palette.gd")
 const World = preload("res://scripts/app/ComputerWorld.gd")
 const Carousel = preload("res://scripts/app/DeckCarousel.gd")
-const CabinetKey = preload("res://scripts/app/CabinetKey.gd")
 const DISPLAY_SIZE := Vector2i(768, 768)
 ## Full light/dark room fade; a reversal mid-fade takes only the remaining share.
 const LIGHTING_SECONDS := 0.35
@@ -25,7 +24,7 @@ const LIGHTING_SECONDS := 0.35
 const DECK_FILTERS := [["all", "ALL"], ["custom", "CUSTOM"], ["precon", "PRECONS"]]
 const Console = preload("res://scripts/app/DeckConsole.gd")
 ## The photographed room under the computer; the page behind it matches at home.
-const ROOM := Color("09090e")
+const ROOM := Color("1d0e13")
 var images: Node
 var world: Node3D
 var world_view: SubViewport
@@ -68,86 +67,33 @@ var party_terminal: PanelContainer
 var friends_terminal: PanelContainer
 var home_dialog_open := false
 
-var party_glass: CanvasGroup
-var friends_glass: CanvasGroup
-var cabinet_keys: Array[Button] = []
-
-## Party first, then Friends.
-func mount_terminal(panel: Control) -> void:
-	var group := preload("res://scripts/app/SideGlass.gd").new()
-	group.z_index = 105
-	if party_glass == null: party_glass = group
-	else: friends_glass = group
-	add_child(group)
-	group.add_child(panel)
-
-func cabinet_key(key: String, text: String, action: Callable) -> Button:
-	var button := CabinetKey.new()
-	button.world = world
-	button.key = key
-	button.text = text
-	button.engraved = text.to_upper()
-	button.z_index = 45
-	button.pressed.connect(func(): if phase == "idle" and editor_progress < 0.01: action.call())
-	add_child(button)
-	cabinet_keys.append(button)
-	_position_keys()
-	return button
-
-## Window rectangle of a part of the photograph, at rest or under the moving lens.
-func photo_rect(rect: Rect2, lens: Rect2) -> Rect2:
-	var pixels := size / lens.size
-	return Rect2((rect.position - lens.position) * pixels, rect.size * pixels)
-
 func layout_home_terminals() -> void:
-	if party_terminal == null or friends_terminal == null or friends_glass == null or shelf == null or size.y <= 0.0: return
-	var home := _home_view()
-	var party := photo_rect(World.PARTY_GLASS, home)
-	var friends := photo_rect(World.FRIENDS_GLASS, home)
-	# Content is sized by its tube, in small steps so a window drag does not rebuild it every pixel.
-	var unit := maxf(0.5, snappedf(party.size.x / 274.0, 0.02))
+	if party_terminal == null or shelf == null: return
+	var margin := 28.0 * ui_scale
+	var side := computer_rect().position.x
+	var width := minf(320 * ui_scale, maxf(120, side - 2 * margin))
+	var available := shelf.position.y - 78 * ui_scale
+	var height := minf(340 * ui_scale, maxf(120, available))
+	var top := maxf(58 * ui_scale, (shelf.position.y - height) * 0.5 + 18 * ui_scale)
 	for panel in [party_terminal, friends_terminal]:
-		panel.menu_scale = maxf(ui_scale, unit)
-		panel.set_display_scale(unit)
-	party_terminal.position = party.position
-	party_terminal.size = party.size
-	var place := friends
-	if friends_terminal.friends_open or friends_terminal.friends_reveal > 0.0:
-		# The open menu grows upward and inward, leaving the monitor's keys in reach.
-		var top := 48.0 * ui_scale
-		var bottom := friends.end.y - 2.0
-		friends_terminal.size_friends_extension(bottom - top)
-		var width := maxf(friends.size.x, 350.0 * ui_scale)
-		var right := minf(size.x - 12.0 * ui_scale, maxf(friends.end.x, friends.get_center().x + width * 0.5))
-		var height := clampf(friends_terminal.menu_height(), friends.size.y, bottom - top)
-		var menu := Rect2(right - width, bottom - height, width, height)
-		var reveal: float = friends_terminal.friends_reveal
-		place = Rect2(friends.position.lerp(menu.position, reveal), friends.size.lerp(menu.size, reveal))
-	friends_terminal.position = place.position
-	friends_terminal.size = place.size
-	_track_glass()
-
-## Keeps the side pictures on their glass through every lens move.
-func _track_glass() -> void:
-	_track_keys()
-	if friends_glass == null or friends_terminal == null: return
-	var home := _home_view()
-	var zoom: float = home.size.x / world.view.size.x
-	var offset: Vector2 = (home.position - world.view.position) * size / world.view.size + Vector2(0, world_container.position.y)
-	var alpha := world_container.modulate.a
-	party_glass.place(photo_rect(World.PARTY_GLASS, home), offset, zoom, 0.0, alpha)
-	friends_glass.place(photo_rect(World.FRIENDS_GLASS, home), offset, zoom, smoothstep(0.0, 0.4, friends_terminal.friends_reveal), alpha)
-
-func _process(_delta: float) -> void:
-	# The six orange lamps: launch progress, FORMAT running down, or how much of
-	# the online table is ready. Otherwise the bar is simply on.
-	var fill := 1.0
-	if is_instance_valid(format_log) and format_log.active: fill = 1.0 - format_log.value
-	elif phase == "inserting" or (phase in ["loading", "completing_load"] and is_instance_valid(boot_log)):
-		fill = boot_log.value if is_instance_valid(boot_log) and boot_log.active else 0.0
-	elif phase == "idle" and party_terminal != null and party_terminal.meter_values.y > 0: fill = party_terminal.ready_fraction
-	world.lamp_fill = fill
-
+		panel.set_display_scale(ui_scale)
+		panel.collapsed_limit = height
+		panel.size = Vector2(width, minf(height, panel.preferred_height()))
+	var inset := maxf(margin, (side - width) * 0.5)
+	party_terminal.position = Vector2(inset, top)
+	friends_terminal.position = Vector2(size.x - width - inset, top)
+	var friends_expanding: bool = friends_terminal.friends_open or friends_terminal.friends_reveal > 0.0
+	# A parked disk sits below this unit, which then rests higher until its menu opens.
+	if is_instance_valid(session_disk):
+		friends_terminal.collapsed_limit = minf(height, session_disk.position.y - 48 * ui_scale - 8)
+		friends_terminal.position.y = lerpf(48 * ui_scale, top, friends_terminal.friends_reveal)
+		friends_terminal.size.y = friends_terminal.preferred_height()
+	if friends_expanding:
+		var usable := maxf(0.0, shelf.position.y - top - 12 * ui_scale)
+		friends_terminal.size_friends_extension(usable)
+		friends_terminal.size.y = minf(usable, friends_terminal.preferred_height())
+	if is_instance_valid(session_disk):
+		session_disk.visible = not friends_expanding or phase != "idle"
 var inserted := false
 var header: Control
 var forge_badge: PanelContainer
@@ -158,6 +104,9 @@ var monitor_hovered := false
 var last_monitor_position := Vector2.ZERO
 var session_disk: Control
 var light_switch: Button
+var deck_knob: Button
+var bright_knob: Button
+var knob_tag: Label
 var menu_frame: Control
 ## The editor's room light. Home is photographed at night and is always dark, so
 ## `darkness` (what the shared controls show) blends from night to this.
@@ -218,7 +167,7 @@ func _ready() -> void:
 	monitor_root.add_child(monitor_body)
 	world.set_display(monitor_view.get_texture())
 	start_button = Button.new()
-	start_button.name = "PlayKey"
+	start_button.name = "PlayKnob"
 	start_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	start_button.tooltip_text = "Play selected deck"
 	start_button.z_index = 45
@@ -228,10 +177,27 @@ func _ready() -> void:
 	start_button.button_up.connect(func(): world.end_play_press())
 	start_button.pressed.connect(func():
 		if phase == "idle": start_requested.emit())
-	start_button.mouse_entered.connect(func(): if phase == "idle": world.set_play_hover(true))
-	start_button.mouse_exited.connect(func(): world.set_play_hover(false))
+	start_button.mouse_entered.connect(_hover_knob.bind(start_button, World.PLAY_DIAL, "PLAY", true))
+	start_button.mouse_exited.connect(_hover_knob.bind(start_button, World.PLAY_DIAL, "PLAY", false))
 	add_child(start_button)
-	world.view_changed.connect(_track_glass)
+	deck_knob = _knob("DeckKnob", World.DECK_DIAL, "NEXT DECK", func(): step_deck(1))
+	deck_knob.gui_input.connect(func(event: InputEvent):
+		if phase != "idle" or not event is InputEventMouseButton or not event.pressed: return
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP: step_deck(-1)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: step_deck(1)
+		else: return
+		deck_knob.accept_event())
+	bright_knob = _knob("BrightnessKnob", World.BRIGHT_DIAL, "BRIGHTNESS", func():
+		world.set_brightness(World.DIMMED if world.brightness > 0.8 else 1.0)
+		_save_appearance())
+	knob_tag = Label.new()
+	knob_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	knob_tag.z_index = 46
+	knob_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	knob_tag.add_theme_stylebox_override("normal", P.box(Color("1c070c"), Color("c9803f"), 3, 6))
+	knob_tag.add_theme_color_override("font_color", Console.INK)
+	knob_tag.hide()
+	add_child(knob_tag)
 	header = Control.new()
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -294,7 +260,7 @@ func _ready() -> void:
 	# after the enlarged carousel so its empty upper margin cannot eat clicks.
 	move_child(shelf, start_button.get_index())
 	resized.connect(_layout)
-	world_view.size_changed.connect(_position_keys)
+	world_view.size_changed.connect(_position_play_button)
 	gui_input.connect(_monitor_input)
 	visibility_changed.connect(_sync_visibility)
 	mouse_exited.connect(_clear_monitor_hover)
@@ -303,6 +269,7 @@ func _ready() -> void:
 	var appearance := ConfigFile.new()
 	if appearance.load(APPEARANCE_PATH) == OK:
 		dark_mode = bool(appearance.get_value("room", "dark_mode", false))
+		world.set_brightness(World.DIMMED if bool(appearance.get_value("room", "screen_dimmed", false)) else 1.0, false)
 		var saved_filter := str(appearance.get_value("library", "filter", "all"))
 		if filter_buttons.has(saved_filter):
 			deck_filter = saved_filter
@@ -330,6 +297,7 @@ func set_dark_mode(enabled: bool, animated: bool = true, persist: bool = true) -
 func _save_appearance() -> void:
 	var appearance := ConfigFile.new()
 	appearance.set_value("room", "dark_mode", dark_mode)
+	appearance.set_value("room", "screen_dimmed", world.brightness < 0.8)
 	appearance.set_value("library", "filter", saved_deck_filter)
 	appearance.save(APPEARANCE_PATH)
 
@@ -445,7 +413,7 @@ func _screen_theme(font: Font) -> Theme:
 	result.default_font = terminal_font
 	result.default_font_size = 32
 	result.set_color("font_color", "Label", Console.INK)
-	result.set_color("font_shadow_color", "Label", Color(0.0, 0.35, 0.30, 0.35))
+	result.set_color("font_shadow_color", "Label", Color(0.45, 0.12, 0.06, 0.35))
 	result.set_constant("shadow_offset_x", "Label", 1)
 	result.set_constant("shadow_offset_y", "Label", 1)
 	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
@@ -623,26 +591,25 @@ func _layout() -> void:
 		editor_surface.set_workspace_top(shelf.position.y+shelf.size.y+6)
 		editor_surface.modulate.a = smoothstep(0.3, 0.85, editor_progress)
 	if is_instance_valid(session_disk):
-		# It stands on the desk under the Friends monitor, clear of the carousel.
-		var ground := photo_rect(Rect2(1965, 880, 470, 1), _home_view())
-		var room := home_top + home_height * 0.52 - ground.position.y
-		var disk_size := clampf(minf(room, ground.size.x * 0.56), 96.0, 235.0 * ui_scale)
-		var disk_width := maxf(ground.size.x, disk_size + 130.0)
-		session_disk.position = Vector2(minf(ground.position.x, size.x - 34.0 - disk_width), ground.position.y - travel)
-		session_disk.size = Vector2(disk_width, disk_size)
+		var disk_size := clampf(size.y * 0.235, 180, 235 * ui_scale)
+		session_disk.position = Vector2(minf(size.x * 0.82 - disk_size * 0.5, size.x - disk_size - 24), size.y * 0.22-travel)
+		session_disk.size = Vector2(disk_size, disk_size + 126 * maxf(1.0, disk_size / 235.0))
 		session_disk.modulate.a = 0.0 if phase == "formatting" else 1.0-editor_progress
 	layout_home_terminals()
-	_position_keys.call_deferred()
+	_position_play_button.call_deferred()
 
-## Where the photographed hardware stands at home: under the header, as wide as
-## the window allows, with its base just behind the raised floppy.
+## Where the photographed computer stands at home: under the header, with its
+## drive clear of the selected floppy, and room for the desk units beside it.
 func computer_rect() -> Rect2:
 	var large := ui_scale - 1.0
 	var home_height := clampf(size.y * lerpf(0.38, 0.42, large), lerpf(290, 340, large), lerpf(390, 820, large))
-	var top := 50.0 * ui_scale
-	var height := maxf(120.0, size.y * 1.02 - home_height - top)
-	var width := minf(height * World.DEVICE.size.aspect(), size.x - 40.0)
-	height = width / World.DEVICE.size.aspect()
+	var top := 52.0 * ui_scale
+	var height := maxf(120.0, size.y - home_height - 6.0 - top)
+	var width := height * World.DEVICE.size.aspect()
+	var widest := maxf(size.x * 0.4, size.x - 2.0 * 250.0 * ui_scale)
+	if width > widest:
+		width = widest
+		height = width / World.DEVICE.size.aspect()
 	return Rect2((size.x - width) * 0.5, top, width, height)
 
 func _home_view() -> Rect2:
@@ -650,35 +617,53 @@ func _home_view() -> Rect2:
 	var pixels := World.DEVICE.size.x / computer.size.x
 	return Rect2(World.DEVICE.position - computer.position * pixels, size * pixels)
 
+func _knob(knob_name: String, dial: int, tag: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.name = knob_name
+	button.accessibility_name = tag.capitalize()
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.z_index = 45
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]: button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	button.pressed.connect(func(): if phase == "idle": action.call())
+	button.mouse_entered.connect(_hover_knob.bind(button, dial, tag, true))
+	button.mouse_exited.connect(_hover_knob.bind(button, dial, tag, false))
+	add_child(button)
+	return button
+
+## The photograph cannot carry new lettering, so a knob names itself on hover.
+func _hover_knob(button: Button, dial: int, tag: String, hot: bool) -> void:
+	if hot and phase != "idle": return
+	world.set_dial_hover(dial, hot)
+	knob_tag.visible = hot
+	if not hot: return
+	knob_tag.text = tag
+	knob_tag.add_theme_font_size_override("font_size", roundi(12 * ui_scale))
+	knob_tag.reset_size()
+	knob_tag.position = Vector2(button.position.x + (button.size.x - knob_tag.size.x) * 0.5, button.position.y - knob_tag.size.y - 4 * ui_scale)
+
 func step_deck(direction: int) -> void:
 	if not shelf.enabled or decks.size() < 2: return
 	shelf.step(direction)
+	world.step_deck_dial(direction)
 
-func _hide_keys() -> void: start_button.hide()
+func _hide_knobs() -> void:
+	knob_tag.hide()
+	for button in [start_button, deck_knob, bright_knob]: button.hide()
 
-func _position_keys() -> void:
-	if start_button == null or phase != "idle" or size.y <= 0.0: return
-	var home := _home_view()
-	var play := photo_rect(World.KEYS.play, home)
-	start_button.visible = editor_progress < 0.01
-	start_button.position = play.position
-	start_button.size = play.size
-	_track_keys()
-
-## Key captions travel with the photograph, like the side pictures.
-func _track_keys() -> void:
-	if size.y <= 0.0: return
-	for button in cabinet_keys:
-		var rect := photo_rect(World.KEYS[button.key], world.view)
-		button.position = rect.position + Vector2(0, world_container.position.y)
-		button.size = rect.size
-		button.modulate.a = world_container.modulate.a
-		button.mouse_filter = Control.MOUSE_FILTER_STOP if editor_progress < 0.01 else Control.MOUSE_FILTER_IGNORE
+func _position_play_button() -> void:
+	if start_button == null or phase != "idle": return
+	var knobs := {World.PLAY_DIAL: start_button, World.DECK_DIAL: deck_knob, World.BRIGHT_DIAL: bright_knob}
+	for dial in knobs:
+		var bounds: Rect2 = world.dial_rect(dial)
+		knobs[dial].visible = editor_progress < 0.01
+		knobs[dial].position = bounds.position
+		knobs[dial].size = bounds.size
 
 func zoom_into_settings(texture: Texture2D) -> void:
 	phase = "settings_transition"
 	shelf.enabled = false
-	_hide_keys()
+	_hide_knobs()
 	_clear_monitor_hover()
 	normal_body.show()
 	boot_body.hide()
@@ -705,7 +690,7 @@ func set_editor_mode(enabled: bool) -> void:
 	phase = "editor_transition"
 	shelf.enabled = false
 	shelf.begin_editor_transition(enabled)
-	_hide_keys()
+	_hide_knobs()
 	if editor_animation != null: editor_animation.kill()
 	editor_animation = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	editor_animation.tween_method(func(value):
@@ -717,7 +702,7 @@ func set_editor_mode(enabled: bool) -> void:
 	editor_button.text = "MAIN MENU" if enabled else "DECK EDITOR"
 	shelf.enabled = not (enabled and is_instance_valid(editor_surface) and editor_surface.busy)
 	phase = "idle"
-	_position_keys()
+	_position_play_button()
 
 func _monitor_input(event: InputEvent) -> void:
 	if phase != "idle" or editor_progress > 0.01 or not event is InputEventMouse: return
@@ -896,7 +881,7 @@ func format_session_disk(stopped: Callable) -> void:
 	format_info = session_disk.info.duplicate(true)
 	format_cleanup = stopped
 	shelf.enabled = false
-	for button in [start_button, settings_button, editor_button, light_switch]: button.disabled = true
+	for button in [start_button, deck_knob, settings_button, editor_button, light_switch]: button.disabled = true
 	world.set_play_enabled(false)
 	session_disk.resume_button.disabled = true
 	session_disk.end_button.disabled = true
@@ -929,7 +914,7 @@ func finish_session_format() -> void:
 	set_session_info({})
 	if normal_body != null: normal_body.show()
 	if boot_body != null: boot_body.hide()
-	for button in [settings_button, editor_button, light_switch]: button.disabled = false
+	for button in [deck_knob, settings_button, editor_button, light_switch]: button.disabled = false
 	shelf.enabled = true
 	phase = "idle"
 

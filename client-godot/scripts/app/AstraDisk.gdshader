@@ -8,7 +8,7 @@ uniform bool has_texture = false;
 uniform bool is_body = false;
 uniform vec4 face_color : source_color = vec4(1.0);
 uniform float approach = 0.0;
-uniform float plate_z = 0.24;
+uniform float plate_z = 0.15;
 varying float world_z;
 
 void vertex() { world_z = (MODEL_MATRIX * vec4(VERTEX, 1.0)).z; }
@@ -21,9 +21,9 @@ void fragment() {
         vec3 normal = normalize(NORMAL);
         color = face.rgb * (0.22 + 0.45 * max(0.0, dot(normal, normalize(vec3(-0.25, 0.75, 0.6)))));
     } else {
-        color += face.rgb * vec3(0.02, 0.08, 0.07) * exp(-UV.y * 3.8);
+        color += face.rgb * vec3(0.08, 0.02, 0.03) * exp(-UV.y * 3.8);
     }
-    vec3 cabinet_light = color * vec3(0.46, 0.50, 0.56);
+    vec3 cabinet_light = color * vec3(0.62, 0.40, 0.44);
     ALBEDO = mix(color, cabinet_light, approach);
     ALPHA = face.a;
 }
