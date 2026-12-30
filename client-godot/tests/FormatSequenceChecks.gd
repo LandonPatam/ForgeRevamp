@@ -13,21 +13,19 @@ func run(driver: RefCounted) -> bool:
 			menu.set_dark_mode(night, false, false)
 			menu.set_session_info(info)
 			await app.get_tree().create_timer(0.15).timeout
-			var raw: Image
-			if DisplayServer.get_name() != "headless": raw = menu.session_disk.disk.cover.texture.get_image()
+			if not driver.check(menu.world.parked and menu.world.disk.visible and menu.session_disk.is_visible_in_tree(), "A paused game shows on the monitor with its disk in the drive"): return false
 			var stopped := [false]
 			var began := Time.get_ticks_msec()
 			menu.format_session_disk(func(): return stopped[0])
 			var prefix := "format-%dx%d-%s" % [dimensions.x, dimensions.y, "dark" if night else "light"]
 			if not await driver.until(func(): return is_instance_valid(menu.format_log), "matrix on-screen format"): return false
 			await driver.capture(prefix + "-approach")
+			if not await driver.until(func(): return not menu.world.disk.visible, "the session disk fades"): return false
 			if not driver.check(menu.world.drive_format_active and not menu.world.disk.visible, "Drive is amber while no floppy moves"): return false
 			await driver.capture(prefix + "-entering")
 			var terminal: Control = menu.format_log
 			if not await driver.until(func(): return terminal.done_count >= 2, "matrix format progress"): return false
 			if not driver._console_safe(terminal): return false
-			if raw != null:
-				if not driver.check(menu.session_disk.disk.cover.texture.get_image().get_data() == raw.get_data(), "Strike-through never modifies the raw session face"): return false
 			await driver.capture(prefix + "-progress")
 			stopped[0] = true
 			if not await driver.until(func(): return terminal.complete and terminal.value == 1, "matrix session erased"): return false
@@ -43,7 +41,7 @@ func run(driver: RefCounted) -> bool:
 	await app.get_tree().create_timer(0.1).timeout
 	app.get_window().size = Vector2i(1440, 900)
 	if not await driver.until(func(): return is_instance_valid(menu.format_log), "resize keeps the on-screen format running"): return false
-	if not driver.check(menu.session_disk.modulate.a == 0.0, "Resize cannot reveal the consumed disk caption or controls"): return false
+	if not driver.check(not menu.session_disk.is_visible_in_tree() and not menu.slot_button.visible, "Resize cannot reveal the paused screen or its disk"): return false
 	menu.reset_launch()
 	await app.get_tree().create_timer(0.2).timeout
 	if not driver.check(menu.phase == "idle" and menu.session_disk == null and menu.format_log == null and not menu.world.disk.visible and not menu.world.drive_format_active and menu.shelf.enabled, "Interrupted format clears disk, materials, activity and input locks"): return false

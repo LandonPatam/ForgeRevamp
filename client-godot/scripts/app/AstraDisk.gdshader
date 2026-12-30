@@ -8,6 +8,7 @@ uniform bool has_texture = false;
 uniform bool is_body = false;
 uniform vec4 face_color : source_color = vec4(1.0);
 uniform float approach = 0.0;
+uniform float fade = 1.0;
 uniform float plate_z = 0.18;
 varying float world_z;
 
@@ -25,5 +26,5 @@ void fragment() {
     }
     vec3 cabinet_light = color * vec3(0.62, 0.40, 0.44);
     ALBEDO = mix(color, cabinet_light, approach);
-    ALPHA = face.a;
+    ALPHA = face.a * fade;
 }

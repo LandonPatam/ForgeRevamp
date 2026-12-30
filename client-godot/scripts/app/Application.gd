@@ -419,6 +419,7 @@ func _update_home_terminals() -> void:
 	elif net.role == "connecting": party_message = "Connecting…"
 	if not net.error.is_empty(): party_message = net.error
 	computer.party_terminal.present(seats, party_message)
+	computer.party_count = seats.filter(func(seat): return seat.kind != "open").size()
 	party_host_button.visible = net.is_idle() or net.is_hosting()
 	party_host_button.text = "Stop hosting" if net.is_hosting() else "Host"
 	party_join_button.text = "Leave" if not net.is_idle() else "Join"
@@ -786,7 +787,6 @@ func close_match_settings() -> void:
 	computer.show()
 	await computer.zoom_out_of_settings(settings_viewport.get_texture())
 	computer.reset_launch()
-	if is_instance_valid(computer.session_disk): computer.session_disk.modulate.a = 1.0
 	settings_surface.queue_free()
 	settings_surface = null
 	settings_viewport = null

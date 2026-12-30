@@ -34,6 +34,10 @@ const PLATE_Z := 0.18
 const DRIVE_CENTER := Vector3(0.49, 0.364, PLATE_Z)
 const SLOT_WIDTH := 1.327
 const DISK_SIZE := 1.27
+## A paused game's disk rests with this much of it out of the slot.
+const PARKED_OUT := 0.72
+## It tips down as it comes out, or the camera would see only its edge.
+const PARKED_TIP := 0.30
 const DRIVE_ROTATION := Quaternion(-0.5, -0.5, -0.5, 0.5)
 var camera: Camera3D
 var view := Rect2(Vector2.ZERO, FRAME)
@@ -41,12 +45,19 @@ var home_view := Rect2(Vector2.ZERO, FRAME)
 var screen: MeshInstance3D
 var screen_material: ShaderMaterial
 var cabinet_material: ShaderMaterial
+## How many of the six orange lights are lit; fractions dim the last one.
+var lamps_lit := 1.0
+var lamp_levels := PackedFloat32Array([0, 0, 0, 0, 0, 0])
 var disk: Node3D
 var disk_face: MeshInstance3D
 var disk_body: MeshInstance3D
 var animation: Tween
 var channel_animation: Tween
 var working := false
+## The paused game's disk rests in the drive.
+var parked := false
+## Lit as a resting disk rather than one passing into the drive.
+var resting := false
 var drive_log_active := false
 var drive_format_active := false
 var drive_activity := 0.0
@@ -100,6 +111,8 @@ func _build_cabinet() -> void:
 	cabinet_material = _shader("AstraCabinet.gdshader")
 	cabinet_material.set_shader_parameter("cabinet", CABINET)
 	cabinet_material.set_shader_parameter("ready_glow", 0.0)
+	for index in 6: cabinet_material.set_shader_parameter("lamp%d" % (index + 1), load("res://assets/astra/lamp%d.png" % (index + 1)))
+	cabinet_material.set_shader_parameter("lamps", lamp_levels)
 	var plane := QuadMesh.new()
 	plane.size = Vector2.ONE * 400.0
 	var backdrop := MeshInstance3D.new()
@@ -292,6 +305,7 @@ func _update_play_lamp() -> void:
 # --- Floppy -----------------------------------------------------------------
 
 func set_disk_face(texture: Texture2D, color: Color) -> void:
+	resting = false
 	for part in [disk_face, disk_body]:
 		var material := _shader("AstraDisk.gdshader")
 		var is_body: bool = part == disk_body
@@ -351,14 +365,87 @@ func eject_deck(cover: Rect2, tilt: float, disconnect_texture: Texture2D = null)
 	disk.hide()
 	working = false
 
+## Holds the disk with this much of it out of the slot.
+func _hold_in_drive(out: float) -> void:
+	var tip := Quaternion(Vector3.RIGHT, PARKED_TIP * clampf(out / PARKED_OUT, 0.0, 1.0))
+	disk.position = Vector3(DRIVE_CENTER.x, DRIVE_CENTER.y, PLATE_Z) + tip * Vector3(0, 0, out - DISK_SIZE * 0.5)
+	disk.quaternion = tip * DRIVE_ROTATION
+	disk.scale = Vector3.ONE * DISK_SIZE
+
+func _place_in_drive(out: float) -> void:
+	resting = true
+	_hold_in_drive(out)
+	disk.show()
+	_fade_disk(1.0)
+
+func _fade_disk(value: float) -> void:
+	for part in [disk_face, disk_body]: part.material_override.set_shader_parameter("fade", value)
+
+func park_disk(face: Texture2D, color: Color) -> void:
+	if parked: return
+	parked = true
+	set_disk_face(face, color)
+	_place_in_drive(PARKED_OUT)
+
+func remove_parked() -> void:
+	if parked: disk.hide()
+	parked = false
+
+func fade_parked() -> void:
+	if not parked: return
+	parked = false
+	var fade := create_tween()
+	fade.tween_method(_fade_disk, 1.0, 0.0, 0.18)
+	fade.tween_callback(func():
+		disk.hide()
+		_fade_disk(1.0))
+
+## The paused disk slides partway out while the monitor loses the table's signal.
+func eject_parked(face: Texture2D, color: Color, signal_texture: Texture2D) -> void:
+	working = true
+	set_disk_face(face, color)
+	_place_in_drive(-0.02)
+	change_channel(signal_texture, 0.28)
+	animation = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	animation.tween_method(_hold_in_drive, -0.02, PARKED_OUT, 0.98)
+	await animation.finished
+	parked = true
+	working = false
+
+func insert_parked(face: Texture2D, color: Color) -> void:
+	launch_generation += 1
+	park_disk(face, color)
+	parked = false
+	working = true
+	disk_entering.emit()
+	animation = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	animation.tween_method(_hold_in_drive, PARKED_OUT, -0.02, 0.75)
+	var running := animation
+	while running.is_running(): await get_tree().process_frame
+	if not parked: disk.hide()
+
+## Window bounds of the disk's exposed part, with room to click it.
+func parked_rect() -> Rect2:
+	var bounds := Rect2(window_point(Vector3(DRIVE_CENTER.x, DRIVE_CENTER.y, PLATE_Z)), Vector2.ZERO)
+	for x in [-0.5, 0.5]:
+		for out in [0.0, PARKED_OUT]: bounds = bounds.expand(window_point(Vector3(DRIVE_CENTER.x + x * DISK_SIZE, DRIVE_CENTER.y, PLATE_Z) + Quaternion(Vector3.RIGHT, PARKED_TIP) * Vector3(0, 0, out)))
+	return bounds.grow_individual(0, 6, 0, 6)
+
 func pulse_drive() -> void:
 	drive_activity = 0.20
 	drive_pulses += 1
 
 func _process(delta: float) -> void:
 	if disk.visible:
-		var near := 1.0 - smoothstep(0.6, 5.0, disk.position.distance_to(DRIVE_CENTER))
+		var near := 0.2 if resting else 1.0 - smoothstep(0.6, 5.0, disk.position.distance_to(DRIVE_CENTER))
 		for part in [disk_face, disk_body]: part.material_override.set_shader_parameter("approach", near)
+	var changed := false
+	for index in 6:
+		var wanted := clampf(lamps_lit - index, 0, 1)
+		if is_equal_approx(lamp_levels[index], wanted): continue
+		lamp_levels[index] = move_toward(lamp_levels[index], wanted, delta * 5.0)
+		changed = true
+	if changed: cabinet_material.set_shader_parameter("lamps", lamp_levels)
 	drive_activity = maxf(0, drive_activity - delta)
 	var lit := drive_activity > 0 and sin(drive_activity * 140) > -0.25 if drive_log_active else working and sin(Time.get_ticks_msec() * 0.014) > 0
 	# The lamp is photographed lit: activity flickers it, FORMAT turns it amber.
@@ -426,6 +513,7 @@ func reset_view() -> void:
 	drive_format_active = false
 	drive_activity = 0.0
 	disk.hide()
+	parked = false
 	set_view(home_view)
 	_screen("clean_view", 0.0)
 	_screen("projection_blend", 0.0)

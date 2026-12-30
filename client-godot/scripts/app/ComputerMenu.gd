@@ -84,17 +84,10 @@ func layout_home_terminals() -> void:
 	party_terminal.position = Vector2(inset, top)
 	friends_terminal.position = Vector2(size.x - width - inset, top)
 	var friends_expanding: bool = friends_terminal.friends_open or friends_terminal.friends_reveal > 0.0
-	# A parked disk sits below this unit, which then rests higher until its menu opens.
-	if is_instance_valid(session_disk):
-		friends_terminal.collapsed_limit = minf(height, session_disk.position.y - 48 * ui_scale - 8)
-		friends_terminal.position.y = lerpf(48 * ui_scale, top, friends_terminal.friends_reveal)
-		friends_terminal.size.y = friends_terminal.preferred_height()
 	if friends_expanding:
 		var usable := maxf(0.0, shelf.position.y - top - 12 * ui_scale)
 		friends_terminal.size_friends_extension(usable)
 		friends_terminal.size.y = minf(usable, friends_terminal.preferred_height())
-	if is_instance_valid(session_disk):
-		session_disk.visible = not friends_expanding or phase != "idle"
 var inserted := false
 var header: Control
 var forge_badge: PanelContainer
@@ -103,7 +96,11 @@ var editor_button: Button
 var quit_button: Button
 var monitor_hovered := false
 var last_monitor_position := Vector2.ZERO
+## The paused game on the monitor, and the hit area of its floppy in the drive.
 var session_disk: Control
+## Seated players, bots included: one orange light each.
+var party_count := 1
+var slot_button: Button
 var light_switch: Button
 var deck_knob: Button
 var bright_knob: Button
@@ -191,6 +188,15 @@ func _ready() -> void:
 	bright_knob = _knob("BrightnessKnob", World.BRIGHT_DIAL, "BRIGHTNESS", func():
 		world.set_brightness(World.DIMMED if world.brightness > 0.8 else 1.0)
 		_save_appearance())
+	slot_button = Button.new()
+	slot_button.name = "ParkedDisk"
+	slot_button.focus_mode = Control.FOCUS_NONE
+	slot_button.tooltip_text = "Resume the paused game"
+	slot_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]: slot_button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	slot_button.pressed.connect(_resume_parked)
+	slot_button.hide()
+	add_child(slot_button)
 	knob_tag = Label.new()
 	knob_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	knob_tag.z_index = 46
@@ -462,6 +468,7 @@ func _clear_screen() -> void:
 		child.queue_free()
 	normal_body = VBoxContainer.new()
 	normal_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	normal_body.visibility_changed.connect(_sync_session)
 	monitor_body.add_child(normal_body)
 	boot_body = VBoxContainer.new()
 	boot_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -491,6 +498,7 @@ func present_commander() -> void:
 	_clear_screen()
 	console = preload("res://scripts/app/DeckConsole.gd").new()
 	normal_body.add_child(console)
+	_sync_session()
 	_update_search_display()
 
 func render_selection(info: Dictionary, player_count: int = 3) -> void:
@@ -591,11 +599,6 @@ func _layout() -> void:
 	if is_instance_valid(editor_surface):
 		editor_surface.set_workspace_top(shelf.position.y+shelf.size.y+6)
 		editor_surface.modulate.a = smoothstep(0.3, 0.85, editor_progress)
-	if is_instance_valid(session_disk):
-		var disk_size := clampf(size.y * 0.235, 180, 235 * ui_scale)
-		session_disk.position = Vector2(minf(size.x * 0.82 - disk_size * 0.5, size.x - disk_size - 24), size.y * 0.22-travel)
-		session_disk.size = Vector2(disk_size, disk_size + 126 * maxf(1.0, disk_size / 235.0))
-		session_disk.modulate.a = 0.0 if phase == "formatting" else 1.0-editor_progress
 	layout_home_terminals()
 	_position_play_button.call_deferred()
 
@@ -652,7 +655,7 @@ func step_deck(direction: int) -> void:
 
 func _hide_knobs() -> void:
 	knob_tag.hide()
-	for button in [start_button, deck_knob, bright_knob]: button.hide()
+	for button in [start_button, deck_knob, bright_knob, slot_button]: button.hide()
 
 func _position_play_button() -> void:
 	if start_button == null or phase != "idle": return
@@ -662,6 +665,10 @@ func _position_play_button() -> void:
 		knobs[dial].visible = editor_progress < 0.01
 		knobs[dial].position = bounds.position
 		knobs[dial].size = bounds.size
+	var parked: Rect2 = world.parked_rect()
+	slot_button.visible = editor_progress < 0.01 and is_instance_valid(session_disk)
+	slot_button.position = parked.position
+	slot_button.size = parked.size
 
 func zoom_into_settings(texture: Texture2D) -> void:
 	phase = "settings_transition"
@@ -673,7 +680,6 @@ func zoom_into_settings(texture: Texture2D) -> void:
 	var fade := create_tween().set_parallel(true)
 	fade.tween_property(header, "modulate:a", 0.0, 0.2)
 	fade.tween_property(shelf, "modulate:a", 0.0, 0.2)
-	if is_instance_valid(session_disk): fade.tween_property(session_disk, "modulate:a", 0.0, 0.2)
 	await world.zoom_into(monitor_view.get_texture(), size, texture)
 	phase = "settings"
 
@@ -782,7 +788,6 @@ func zoom_into_game(texture: Texture2D) -> void:
 	var fade := create_tween().set_parallel(true)
 	fade.tween_property(header, "modulate:a", 0.0, 0.2)
 	fade.tween_property(shelf, "modulate:a", 0.0, 0.2)
-	if is_instance_valid(session_disk): fade.tween_property(session_disk, "modulate:a", 0.0, 0.2)
 	await world.zoom_into(texture, size)
 	phase = "playing"
 
@@ -799,6 +804,7 @@ func reset_launch() -> void:
 	for tile in tiles: tile.hide_cover(false)
 	if normal_body != null: normal_body.show()
 	if boot_body != null: boot_body.hide()
+	_sync_session()
 
 func prepare_startup_pullback(texture: Texture2D) -> void:
 	phase = "startup_pullback"
@@ -831,8 +837,6 @@ func return_to_carousel(texture: Texture2D, resume_info: Dictionary = {}, erasin
 	show()
 	if not resume_info.is_empty():
 		set_session_info(resume_info)
-		session_disk.modulate.a = 0.0
-		session_disk.disk.hide_cover(true)
 	await world.zoom_out(texture, size)
 	shelf.cursor = shelf.target
 	shelf._arrange()
@@ -855,14 +859,12 @@ func return_to_carousel(texture: Texture2D, resume_info: Dictionary = {}, erasin
 	if boot_body != null: boot_body.hide()
 	if not resume_info.is_empty() and is_instance_valid(session_disk):
 		phase = "session_ejecting"
-		world.set_disk_face(session_disk.disk.cover.texture, session_disk.disk.shell_color)
-		await world.eject_deck(session_disk.disk.cover_rect(), 0.0, monitor_view.get_texture())
-		session_disk.disk.hide_cover(false)
-		session_disk.modulate.a = 1.0
+		await world.eject_parked(session_disk.disk.cover.texture, session_disk.SHELL, monitor_view.get_texture())
 	else:
 		phase = "channel_change"
 		await world.change_channel(monitor_view.get_texture())
 	phase = "idle"
+	_sync_session()
 
 func _show_format_log() -> void:
 	normal_body.hide()
@@ -886,10 +888,10 @@ func format_session_disk(stopped: Callable) -> void:
 	shelf.enabled = false
 	for button in [start_button, deck_knob, settings_button, editor_button, light_switch]: button.disabled = true
 	world.set_play_enabled(false)
-	session_disk.resume_button.disabled = true
-	session_disk.end_button.disabled = true
+	session_disk.set_locked(true)
+	slot_button.hide()
 	# No floppy moves: the session disk fades and the wipe runs on the CRT.
-	create_tween().tween_property(session_disk, "modulate:a", 0.0, 0.18)
+	world.fade_parked()
 	_show_format_log()
 	if generation != format_generation: return
 	if phase == "formatting" and is_instance_valid(format_log):
@@ -924,38 +926,46 @@ func finish_session_format() -> void:
 func set_session_info(info: Dictionary) -> void:
 	if info.is_empty():
 		if is_instance_valid(session_disk):
-			remove_child(session_disk)
+			session_disk.get_parent().remove_child(session_disk)
 			session_disk.queue_free()
 		session_disk = null
-		layout_home_terminals()
-		return
-	if not is_instance_valid(session_disk):
+		slot_button.hide()
+	elif is_instance_valid(session_disk): session_disk.update_info(info)
+	else:
 		session_disk = preload("res://scripts/app/SessionDisk.gd").new()
-		session_disk.images = images
 		session_disk.info = info
-		session_disk.z_index = 40
-		session_disk.resume_requested.connect(func():
-			if phase == "idle": resume_requested.emit())
+		session_disk.resume_requested.connect(_resume_parked)
 		session_disk.end_requested.connect(func():
 			if phase == "idle": end_game_requested.emit())
-		add_child(session_disk)
-	session_disk.update_info(info)
-	_layout()
+		monitor_root.add_child(session_disk)
+	_sync_session()
+
+func _resume_parked() -> void:
+	if phase == "idle" and is_instance_valid(session_disk): resume_requested.emit()
+
+## The paused screen shows wherever the console would, with its disk in the drive.
+func _sync_session() -> void:
+	var held := is_instance_valid(session_disk)
+	if is_instance_valid(console): console.paused = held
+	if held: session_disk.visible = normal_body != null and normal_body.visible
+	if phase not in ["idle", "startup_pullback", "startup_console"]: return
+	if held: world.park_disk(session_disk.disk.cover.texture, session_disk.SHELL)
+	else: world.remove_parked()
+	if phase == "idle": _position_play_button.call_deferred()
+
+## The orange lights count the party, and fill up while a table loads.
+func _process(_delta: float) -> void:
+	var loading: bool = is_instance_valid(boot_log) and boot_log.active
+	world.lamps_lit = boot_log.value * 6.0 if loading else float(party_count)
 
 func insert_session_disk() -> void:
 	phase = "inserting"
 	inserting_session = true
 	shelf.enabled = false
-	var source: Control = session_disk.disk
-	var rect: Rect2 = source.cover_rect()
-	source.hide_cover(true)
-	session_disk.modulate.a = 0.0
-	normal_body.show()
-	boot_body.hide()
-	await world.insert_deck(source.cover.texture, rect, 0.0, source.shell_color)
+	_hide_knobs()
+	await world.insert_parked(session_disk.disk.cover.texture, session_disk.SHELL)
 	inserted = true
 	phase = "loading"
-
 
 func _sync_visibility() -> void:
 	var active := is_visible_in_tree()
@@ -973,6 +983,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if home_dialog_open: return
 	if phase != "idle" or not is_visible_in_tree(): return
 	if event is InputEventKey and event.pressed:
+		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and editor_progress < 0.01 and is_instance_valid(session_disk):
+			_resume_parked()
+			accept_event()
+			return
 		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and editor_progress < 0.01 and not start_button.disabled:
 			start_button.pressed.emit()
 			accept_event()

@@ -65,6 +65,10 @@ func click_control(control: Control) -> void:
 		await app.get_tree().process_frame
 		return
 	var point := control.get_global_transform() * (control.size * 0.5)
+	if control.get_viewport() == app.computer.monitor_view:
+		# A control on the CRT: aim at where the curved glass shows it.
+		var world: Node3D = app.computer.world
+		point = world.window_point(world.screen_point(point / Vector2(app.computer.DISPLAY_SIZE)))
 	if OS.get_name() == "macOS":
 		app.get_window().grab_focus()
 		app.get_viewport().warp_mouse(point)
@@ -708,7 +712,7 @@ func leave_game() -> bool:
 	await app.get_tree().create_timer(1.45).timeout
 	await capture("app-session-disk-ejection")
 	var tuning: float = app.computer.world.screen_material.get_shader_parameter("channel_progress")
-	if not check(app.computer.phase == "session_ejecting" and app.computer.world.disk.visible and app.computer.session_disk.disk.cover_hidden and tuning > 0.0 and tuning < 1.0, "The monitor loses its signal while the session disk is physically ejecting"): return false
+	if not check(app.computer.phase == "session_ejecting" and app.computer.world.disk.visible and tuning > 0.0 and tuning < 1.0, "The monitor loses its signal while the session disk is physically ejecting"): return false
 	await capture("app-monitor-channel-change")
 	if not await until(func(): return app.game == retained and app.parked and app.view == "menu" and not app.busy, "live game set aside with its session disk"): return false
 	for tile in app.computer.tiles:
@@ -900,8 +904,8 @@ func online_join_check() -> bool:
 	app._restore_remote_session()
 	app._update_status()
 	if not check(app.parked and app.game == null and is_instance_valid(app.computer.session_disk) and app.start_button.disabled, "Saved credentials restore a recovery disk and reserve PLAY"): return false
-	if not check(app.computer.session_disk.end_button.text == "Forget session" and app.computer.session_disk.state_lines[3].text == "CLICK TO REJOIN", "Recovery disk offers rejoin and forget"): return false
-	if not check(app.computer.session_disk.is_visible_in_tree() and app.computer.session_disk.modulate.a > 0.99, "The recovery disk is visible and fully opaque"): return false
+	if not check(app.computer.session_disk.end_button.text == "FORGET SESSION" and app.computer.session_disk.resume_button.text == "REJOIN GAME", "Recovery disk offers rejoin and forget"): return false
+	if not check(app.computer.session_disk.is_visible_in_tree() and app.computer.world.parked, "The recovery screen shows, with its disk in the drive"): return false
 	await app.get_tree().create_timer(0.2).timeout
 	await capture("app-online-recovered-session")
 	await app.resume_game()
@@ -1024,6 +1028,7 @@ func end_with_format(from_game: bool) -> bool:
 	var prefix := "app-format-active" if from_game else "app-format-parked"
 	if not check(app.busy and not app.computer.shelf.enabled and app.computer.settings_button.disabled and app.computer.editor_button.disabled, "Format locks all home and session interactions"): return false
 	if not await until(func(): return is_instance_valid(app.computer.format_log), "FORMAT A: plays on the screen"): return false
+	if not await until(func(): return not app.computer.world.disk.visible, "the session disk fades"): return false
 	if not check(not app.computer.world.disk.visible, "No floppy moves during the screen-only wipe"): return false
 	await capture(prefix + "-approach")
 	var log: Control = app.computer.format_log

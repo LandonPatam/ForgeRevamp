@@ -64,3 +64,7 @@ The source (`AstraComputerModel/`: Blender file, full GLB and demo) is not part 
 - `node client-godot/tools/drive-check.mjs`: knob/slot registration, insertion, ejection and landing.
 - `node client-godot/tools/zoom-check.mjs`: pixel-exact handoff at 16:10, 16:9 and ultrawide, and glass hit testing.
 - `node client-godot/tools/app-check.mjs --render --menu-preview` (or `--editor-preview`, or neither for the whole flow).
+
+## Orange lights
+
+`cabinet.png` is rendered with the six orange lights off. Each `lamp1..6.png` holds one light and the glow it casts, cropped to `lamp_rect` in `AstraCabinet.gdshader`, which adds them in linear light so all six together equal the original render. `ComputerWorld.lamps_lit` sets how many are on: `ComputerMenu` passes the number of seated players (bots included), or the boot log's progress while a table loads.

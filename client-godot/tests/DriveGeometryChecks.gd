@@ -59,17 +59,26 @@ func _motion_checks() -> void:
 		root.size = dimensions
 		for path in ["play", "resume"]:
 			computer.reset_launch()
-			computer.set_session_info({"name": "Drive alignment", "turn": 7, "phase": "Main 1", "life": 32})
-			await _frames()
-			if path == "play": computer.begin_launch(deck, {"human": {"name": "You"}, "bots": []})
-			else: computer.insert_session_disk()
 			var name := "drive-%s-%dx%d" % [path, dimensions.x, dimensions.y]
-			await _until(func(): return world.disk.visible and world.disk.position.z < contact + 0.35)
-			_assert_alignment(world)
-			await _capture(name + "-aligned")
-			await _until(func(): return world.disk.position.z < contact - 0.02)
-			_assert_alignment(world)
-			await _capture(name + "-contact")
+			if path == "play":
+				await _frames()
+				computer.begin_launch(deck, {"human": {"name": "You"}, "bots": []})
+				await _until(func(): return world.disk.visible and world.disk.position.z < contact + 0.35)
+				_assert_alignment(world)
+				await _capture(name + "-aligned")
+				await _until(func(): return world.disk.position.z < contact - 0.02)
+				_assert_alignment(world)
+				await _capture(name + "-contact")
+			else:
+				computer.set_session_info({"name": "Drive alignment", "turn": 7, "phase": "Main 1", "life": 32})
+				await _frames()
+				assert(world.parked and world.disk.visible and computer.session_disk.is_visible_in_tree(), "A paused game rests its disk in the drive")
+				var front: Vector2 = world.window_point(world.disk.to_global(Vector3(0.5, 0, 0)))
+				var slot: Vector2 = world.window_point(world.DRIVE_CENTER)
+				assert(front.y > slot.y + 6.0 and computer.slot_button.get_global_rect().has_point((front + slot) * 0.5), "The resting disk shows its face and can be clicked")
+				await _capture(name + "-parked")
+				computer.insert_session_disk()
+				await _until(func(): return not world.parked)
 			await _until(func(): return not world.disk.visible)
 			computer.reset_launch()
 			# The reverse trip uses the same slot, and lands on the carousel copy.

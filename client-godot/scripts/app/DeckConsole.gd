@@ -35,6 +35,12 @@ var blink := 0.0
 var party: Array = []
 var lobby_ready := false
 var pulse := 0.0
+## A game is set aside: SessionDisk covers everything but the search bar.
+var paused := false:
+	set(value):
+		if paused == value: return
+		paused = value
+		queue_redraw()
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -141,6 +147,10 @@ func _draw() -> void:
 	text_bounds.clear()
 	draw_set_transform(Vector2.ZERO, 0, size / DESIGN_SIZE)
 	draw_rect(Rect2(Vector2.ZERO, DESIGN_SIZE), SCRIM)
+	if paused:
+		_draw_search()
+		draw_set_transform(Vector2.ZERO)
+		return
 	_text("DISK: " + (disk_name.to_upper() if not disk_name.is_empty() else "NO DISK"), Vector2(64, 104), 38)
 	_text("CMDR", Vector2(64, 146), 24, DIM, 90)
 	var lines := _commander_lines(544)
