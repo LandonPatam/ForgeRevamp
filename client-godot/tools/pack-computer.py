@@ -2,11 +2,12 @@
 
     python pack-computer.py RENDER_FOLDER ASSET_FOLDER [APPROVED_CABINET_PNG]
 
-Writes cabinet.png (party lights and PLAY off), lamp1..4.png (one light and its
-own glow, cropped to one rectangle) and play.png (its own rectangle); the
+Writes cabinet.png (every light that changes off), then each of those lights alone with the
+glow it casts, cropped to a rectangle it shares with its group, room.png (the wider view) and screens.glb; the
 rectangles printed below go in AstraCabinet.gdshader. The layers add up in linear
 light. Needs OpenEXR, numpy and Pillow.
 """
+import shutil
 import sys
 from pathlib import Path
 import numpy as np
@@ -28,10 +29,13 @@ def save(linear, name):
     Image.fromarray((encode(linear) * 255 + .5).astype("uint8")).save(target / name, optimize=True)
 
 cabinet = load("cabinet")
+GROUPS = (["lamp1", "lamp2", "lamp3", "lamp4"], ["signal"], ["heart"], ["play"], ["keys_party", "legends_party"], ["keys_friends", "legends_friends"])
+# Light that is in every layer belongs to none of them.
+stray = np.min([load(name) for group in GROUPS for name in group], 0)
 high, wide = cabinet.shape[:2]
 total = cabinet.copy()
-for group in (["lamp1", "lamp2", "lamp3", "lamp4"], ["play"]):
-    layers = [load(name) for name in group]
+for group in GROUPS:
+    layers = [load(name) - stray for name in group]
     # The compositor lifts black by a constant; keep it in the cabinet only.
     layers = [np.maximum(layer - np.percentile(layer[::8, ::8], 1, axis=(0, 1)), 0) for layer in layers]
     # A shared crop wherever any light still changes the picture by half a step.
@@ -44,6 +48,8 @@ for group in (["lamp1", "lamp2", "lamp3", "lamp4"], ["play"]):
         total += layer
         save(layer[top:bottom, left:right], name + ".png")
 save(cabinet, "cabinet.png")
+save(load("wide"), "room.png")
+shutil.copy(source / "screens.glb", target / "screens.glb")
 if len(sys.argv) > 3:
     approved = np.asarray(Image.open(sys.argv[3]).convert("RGB").resize((wide, high), Image.LANCZOS), np.float32)
     off = encode(total) * 255 - approved

@@ -1,10 +1,10 @@
 extends Control
-## CRT dashboard for the selected disk, with a typed deck search bar along the
+## Dashboard for the selected deck, with a typed deck search bar along the
 ## bottom. Layout stays inside the tube's rounded safe area.
-## Dark plum over the tube's own sunset glow (AstraGlass), with the glow's gold for
+## Dark plum pixel lettering over the screen's sunset picture (AstraGlass), with gold for
 ## highlights. ALERT is gold on a plum plate, since no warning color reads on pink.
-const INK := Color("200411")
-const DIM := Color("3f0720")
+const INK := Color("1c030d")
+const DIM := Color("35061b")
 const EDGE := Color("741739")
 const PANEL := Color("f6cf7c")
 const ALERT := Color("ffe9a6")
@@ -13,10 +13,12 @@ const SAFE_RECT := Rect2(64, 60, 640, 640)
 const TYPES := ["CREATURES", "INSTANTS", "SORCERIES", "ARTIFACTS", "ENCHANTMENTS", "PLANESWALKERS", "BATTLES", "LANDS"]
 const TYPE_WORDS := ["Creature", "Instant", "Sorcery", "Artifact", "Enchantment", "Planeswalker", "Battle", "Land"]
 ## Design-space bounds of the search bar; clicks inside it focus the search.
-const SEARCH_RECT := Rect2(64, 636, 640, 52)
+const SEARCH_RECT := Rect2(64, 640, 640, 52)
 var disk_name := ""
 var commanders := ""
 var player_count := 3
+## Where the deck stands in the carousel, and how many are listed.
+var place := Vector2i(-1, 0)
 var stats: Dictionary = {}
 var legal := false
 var validation := ""
@@ -63,6 +65,11 @@ func set_search(query: String, focused: bool, matches: int) -> void:
 	search_query = query
 	search_focused = focused
 	search_matches = matches
+	queue_redraw()
+
+func set_place(index: int, total: int) -> void:
+	if place == Vector2i(index, total): return
+	place = Vector2i(index, total)
 	queue_redraw()
 
 static func summarize(info: Dictionary) -> Dictionary:
@@ -136,9 +143,9 @@ func _right_text(text: String, right: float, baseline: float, font_size: int, co
 func _commander_lines(width: float) -> Array[String]:
 	var lines: Array[String] = [""]
 	var font := get_theme_default_font()
-	for word in (commanders if not commanders.is_empty() else "NOT ASSIGNED").split(" "):
+	for word in (commanders if not commanders.is_empty() else "NOT ASSIGNED").to_upper().split(" "):
 		var candidate := (lines[-1] + " " + word).strip_edges()
-		if font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x > width and lines.size() < 2 and not lines[-1].is_empty():
+		if font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, 33 if lines.size() == 1 else 22).x > width and lines.size() < 2 and not lines[-1].is_empty():
 			lines.append(word)
 		else: lines[-1] = candidate
 	return lines
@@ -150,43 +157,47 @@ func _draw() -> void:
 		_draw_search()
 		draw_set_transform(Vector2.ZERO)
 		return
-	_text("DISK: " + (disk_name.to_upper() if not disk_name.is_empty() else "NO DISK"), Vector2(64, 104), 38)
-	_text("CMDR", Vector2(64, 146), 24, DIM, 90)
-	var lines := _commander_lines(544)
-	for index in range(lines.size()): _text(lines[index], Vector2(160, 146 + index * 31), 26, INK, 544)
+	var where := "%02d / %02d" % [place.x + 1, place.y] if place.x >= 0 else ""
+	var room := 640.0 - where.length() * 18.0 - 24.0
+	var title := disk_name.to_upper() if not disk_name.is_empty() else "NO DECK"
+	var font := get_theme_default_font()
+	var title_size := 55
+	while title_size > 33 and font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x > room: title_size -= 11
+	_text(title, Vector2(64, 128), title_size, INK, room)
+	_right_text(where, 704, 128, 33)
+	draw_line(Vector2(64, 154), Vector2(704, 154), EDGE, 3)
 	if lobby_ready and online and status_message.is_empty():
 		_draw_ready()
 		_draw_search()
 		draw_set_transform(Vector2.ZERO)
 		return
-	_text("FORMAT  COMMANDER    PLAYERS  %d" % player_count, Vector2(64, 214), 24, DIM)
+	var lines := _commander_lines(460)
+	for index in range(lines.size()): _text(lines[index], Vector2(64, (200 if lines.size() == 1 else 188) + index * 28), 33 if lines.size() == 1 else 22, INK, 460)
+	_right_text("%d / 100" % int(stats.get("total", 0)), 704, 200, 33)
+	# One quiet line: what needs attention, else the deck's colors.
+	var note := "" if legal else "CHECK DECK IN DECK EDITOR"
+	if legal and not lobby_status.is_empty(): note = lobby_status
+	if reading: note = ("NO MATCHING DECKS" if not search_query.is_empty() else "NO DECKS") if empty_library else "READING DECK"
+	if not online: note = "CONNECTING TO FORGE"
+	if not status_message.is_empty(): note = status_message
 	var colors := ""
 	for index in range(5):
 		if int(stats.get("identity", 0)) & (1 << index): colors += "WUBRG"[index] + " "
-	if colors.is_empty(): colors = "C "
-	_text("COLORS  %s | AVG MV  %.2f" % [colors.strip_edges(), stats.get("average", 0.0)], Vector2(64, 246), 24)
-	draw_line(Vector2(64, 262), Vector2(704, 262), EDGE, 2)
-	_text("MANA CURVE", Vector2(64, 294), 22, DIM, 280)
-	_text("CARD TYPES", Vector2(388, 294), 22, DIM, 316)
+	_text(note.to_upper() if not note.is_empty() else "COLORS " + (colors if not colors.is_empty() else "C").strip_edges(), Vector2(64, 246), 22, DIM if legal and online and status_message.is_empty() else ALERT, 450)
+	_right_text("AVG %.2f" % stats.get("average", 0.0), 704, 246, 22, DIM)
+	_text("MANA CURVE", Vector2(64, 298), 33, INK, 300)
+	_text("CARD TYPES", Vector2(388, 298), 33, INK, 316)
+	draw_line(Vector2(64, 313), Vector2(704, 313), EDGE, 3)
 	var curve: Array = stats.get("curve", [0, 0, 0, 0, 0, 0, 0, 0])
 	var maximum := maxi(1, int(curve.max()))
 	for index in range(8):
-		var baseline := 327.0 + index * 30
+		var baseline := 353.0 + index * 35
 		var count := int(curve[index])
-		var bar := "#".repeat(ceili(float(count) / maximum * 12))
-		_text("%2s %-12s %2d" % [str(index) if index < 7 else "7+", bar, count], Vector2(64, baseline), 26, INK, 290)
-		_text(TYPES[index], Vector2(388, baseline), 26, DIM, 250)
-		_right_text(str(stats.get("types", {}).get(TYPES[index], 0)), 704, baseline, 26)
-	draw_line(Vector2(64, 556), Vector2(704, 556), EDGE, 2)
-	var check := "[ OK ] COMMANDER LEGAL" if legal else "[CHECK] OPEN DECK EDITOR"
-	if legal and not lobby_status.is_empty(): check = lobby_status
-	if reading: check = ("[ -- ] NO MATCHING DECKS" if not search_query.is_empty() else "[ -- ] NO DECKS") if empty_library else "[ .. ] READING DISK"
-	if not online: check = "[LINK] CONNECTING TO FORGE"
-	if not status_message.is_empty(): check = "[ERR] " + status_message
-	_text(check, Vector2(64, 590), 26, INK if legal else ALERT, 490)
-	_right_text("%03d/100" % int(stats.get("total", 0)), 704, 590, 26)
-	var ratio := clampf(float(stats.get("total", 0)) / 100.0, 0, 1)
-	preload("res://scripts/app/TerminalMeter.gd").paint(self, Rect2(64, 606, 640, 13), ratio)
+		_text(str(index), Vector2(64, baseline), 33, INK, 20)
+		for block in ceili(float(count) / maximum * mini(15, maximum)): draw_rect(Rect2(96 + block * 14, baseline - 18, 11, 16), INK)
+		_text(str(count), Vector2(316, baseline), 33, INK, 60)
+		_text(TYPES[index], Vector2(388, baseline), 33, INK, 250)
+		_right_text(str(stats.get("types", {}).get(TYPES[index], 0)), 704, baseline, 33)
 	_draw_search()
 	draw_set_transform(Vector2.ZERO)
 
@@ -196,7 +207,6 @@ func _draw_ready() -> void:
 	var ready_count := humans.filter(func(seat): return seat.ready).size()
 	var waiting := humans.filter(func(seat): return not seat.ready).map(func(seat): return str(seat.name).to_upper())
 	var cursor_on := fmod(pulse, 1.0) < 0.5
-	draw_line(Vector2(64, 192), Vector2(704, 192), EDGE, 2)
 	var banner_rect := Rect2(64, 208, 640, 88)
 	draw_rect(banner_rect, Color(PANEL, 0.75))
 	draw_rect(banner_rect, INK, false, 2)
@@ -219,27 +229,26 @@ func _draw_ready() -> void:
 		_text(tag, Vector2(138, baseline), 22, DIM, 60)
 		_text(str(seat.name).to_upper() + (" (YOU)" if seat.get("you", false) else ""), Vector2(204, baseline), 26, INK if seat.kind != "open" else EDGE, 380)
 		_right_text(state, 704, baseline, 25, color)
-	draw_line(Vector2(64, 586), Vector2(704, 586), EDGE, 2)
-	_text("> SELECTING ANOTHER DISK CANCELS READY", Vector2(64, 617), 22, DIM, 640)
+	_text("> SELECTING ANOTHER DECK CANCELS READY", Vector2(64, 617), 22, DIM, 640)
 
 func _draw_search() -> void:
-	draw_rect(SEARCH_RECT, Color(PANEL, 0.55 if search_focused else 0.28))
-	draw_rect(SEARCH_RECT, INK if search_focused else EDGE, false, 2)
-	var baseline := SEARCH_RECT.position.y + 35
-	_text("FIND>", Vector2(80, baseline), 28, DIM, 90)
+	draw_line(Vector2(64, 632), Vector2(704, 632), EDGE, 3)
+	if search_focused: draw_rect(SEARCH_RECT, Color(PANEL, 0.30))
+	var baseline := SEARCH_RECT.position.y + 37
+	_text("FIND /", Vector2(64, baseline), 33, INK, 120)
 	var font := get_theme_default_font()
 	var right_label := ""
 	if not search_query.is_empty(): right_label = "%d MATCH%s" % [search_matches, "" if search_matches == 1 else "ES"]
 	elif not search_focused: right_label = "TYPE TO SEARCH"
-	var right_width := font.get_string_size(right_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
-	if not right_label.is_empty(): _right_text(right_label, SEARCH_RECT.end.x - 16, baseline, 24, DIM)
-	var field := Vector2(182, baseline)
-	var width := SEARCH_RECT.end.x - 16 - right_width - 24 - field.x
+	var right_width := font.get_string_size(right_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 33).x
+	if not right_label.is_empty(): _right_text(right_label, SEARCH_RECT.end.x, baseline, 33, INK)
+	var field := Vector2(190, baseline)
+	var width := SEARCH_RECT.end.x - right_width - 24 - field.x
 	var shown := search_query.to_upper()
 	# Keep the end of a long query (and the cursor) in view.
-	while not shown.is_empty() and font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x > width - 20:
+	while not shown.is_empty() and font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, 33).x > width - 20:
 		shown = shown.substr(1)
-	if not shown.is_empty(): _text(shown, field, 28, INK, width)
+	if not shown.is_empty(): _text(shown, field, 33, INK, width)
 	if search_focused and fmod(blink, 1.0) < 0.5:
-		var cursor_x := field.x + font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x + 3
-		draw_rect(Rect2(cursor_x, baseline - font.get_ascent(28) + 4, 14, font.get_ascent(28) - 2), INK)
+		var cursor_x := field.x + font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, 33).x + 3
+		draw_rect(Rect2(cursor_x, baseline - font.get_ascent(33) + 4, 14, font.get_ascent(33) - 2), INK)

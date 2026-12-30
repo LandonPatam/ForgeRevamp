@@ -1,27 +1,16 @@
 extends "res://scripts/app/DeckConsole.gd"
 ## The game set aside, on the computer's own screen: what is waiting, Resume and
-## End Game. The console behind it keeps only its search bar. The session's
-## floppy rests partway out of the drive (ComputerWorld.park_disk).
+## End Game. The console behind it keeps only its search bar.
 signal resume_requested
 signal end_requested
 const RESUME_RECT := Rect2(64, 392, 640, 104)
 const END_RECT := Rect2(64, 516, 640, 60)
-## The session floppy's plastic.
-const SHELL := Color("587e89")
 var info: Dictionary = {}
 var resume_button: Button
 var end_button: Button
-## Paints the session floppy's blank face for the 3D disk; never shown itself.
-var disk: Control
 
 func _ready() -> void:
 	super()
-	disk = preload("res://scripts/app/DeckCartridge.gd").new()
-	disk.deck = {"id": "session", "cover": {}}
-	disk.hide()
-	add_child(disk)
-	disk.shell_color = SHELL
-	disk.face_material.set_shader_parameter("shell_color", SHELL)
 	resume_button = _key(RESUME_RECT, 42, PANEL, Color("ffe6a4"))
 	resume_button.pressed.connect(func(): resume_requested.emit())
 	end_button = _key(END_RECT, 26, Color(PANEL, 0.12), Color(PANEL, 0.6))

@@ -29,7 +29,7 @@ func _ready() -> void:
 	readout.text = "Hover to preview"
 	row.add_child(readout)
 	var hint := Label.new()
-	hint.text = "Hover a shade, then click to select.\nApply color to save it to the floppy."
+	hint.text = "Hover a shade, then click to select.\nApply color to save it to the deck."
 	hint.add_theme_font_size_override("font_size", 12)
 	add_child(hint)
 

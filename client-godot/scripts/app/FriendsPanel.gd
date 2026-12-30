@@ -22,6 +22,7 @@ var target: LineEdit
 var self_icon: TextureRect
 var registering := false
 var docked := false
+const GLASS_INK := Color("efd0ff")
 var ui_scale := 1.0
 
 func _button(parent: Control, text: String, callback: Callable, primary := false) -> Button:
@@ -31,9 +32,20 @@ func _button(parent: Control, text: String, callback: Callable, primary := false
 	if docked:
 		button.custom_minimum_size.y = 32 * ui_scale
 		button.add_theme_font_size_override("font_size", roundi(13 * ui_scale))
+		_tint(button, primary)
 	button.pressed.connect(callback)
 	parent.add_child(button)
 	return button
+
+## On the console's violet screen the terminal's teal gives way to its own ink.
+func _tint(button: Button, primary: bool) -> void:
+	button.icon = null
+	button.add_theme_font_override("font", preload("res://scripts/app/PixelFont.gd").font())
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var strength: float = {"normal": 0.24 if primary else 0.10, "hover": 0.36, "pressed": 0.48, "disabled": 0.04, "focus": 0.0}[state]
+		var box := preload("res://scripts/ui/Palette.gd").box(Color(GLASS_INK, strength), Color(GLASS_INK, 0.3 if state == "disabled" else 0.9), 0, 10)
+		button.add_theme_stylebox_override(state, box)
+		button.add_theme_color_override("font_color" if state == "normal" else "font_%s_color" % state, Color(GLASS_INK, 0.4 if state == "disabled" else 1.0))
 
 func _label(parent: Control, text: String, font_size := 16) -> Label:
 	var label := Label.new()
@@ -52,9 +64,12 @@ func _edit(parent: Control, hint: String, limit: int) -> LineEdit:
 	edit.add_theme_font_size_override("font_size", roundi((14 if docked else 17) * ui_scale))
 	edit.add_theme_color_override("font_color", T.INK)
 	if docked:
+		edit.add_theme_color_override("font_color", GLASS_INK)
+		edit.add_theme_color_override("caret_color", GLASS_INK)
+		edit.add_theme_color_override("font_placeholder_color", Color("b98cf0"))
 		var palette := preload("res://scripts/ui/Palette.gd")
-		edit.add_theme_stylebox_override("normal", palette.box(Color("071519"), T.EDGE, 4, 6))
-		edit.add_theme_stylebox_override("focus", palette.box(Color("0b2325"), T.INK, 4, 6))
+		edit.add_theme_stylebox_override("normal", palette.box(Color(0.07, 0.02, 0.14, 0.75), Color("b98cf0"), 0, 8))
+		edit.add_theme_stylebox_override("focus", palette.box(Color(0.10, 0.03, 0.20, 0.85), GLASS_INK, 0, 8))
 	parent.add_child(edit)
 	return edit
 
@@ -216,7 +231,7 @@ func _row(person: Dictionary) -> void:
 	if person.has("party"): detail = "Invited you to their party"
 	if person.kind in ["friend", "incoming"]: _button(actions, "Block", social.send.bind("block", person.name))
 	var live: bool = person.kind == "friend" and person.activity != "Offline"
-	_label(lines, detail, 14).add_theme_color_override("font_color", Color("7ee9a8") if live else T.MUTED)
+	_label(lines, detail, 14).add_theme_color_override("font_color", Color("7ee9a8") if live else Color("b98cf0") if docked else T.MUTED)
 
 ## Home only: settings has its own lobby controls and may hold unsaved table changes.
 func _party_buttons(actions: Control, person: Dictionary) -> void:

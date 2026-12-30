@@ -1,6 +1,22 @@
 extends Control
 signal confirmed
 signal canceled
+
+## What a Save Disk holds, as a small terminal plate.
+class SavePlate extends PanelContainer:
+	var printed: Label
+
+	func _init() -> void:
+		preload("res://scripts/ui/TerminalStyle.gd").panel(self, 16)
+		custom_minimum_size = Vector2(196, 0)
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		printed = Label.new()
+		printed.add_theme_font_size_override("font_size", 17)
+		add_child(printed)
+
+	func update_info(info: Dictionary) -> void:
+		printed.text = "%s\n\nTURN %d\n%d PLAYERS" % ["AUTOSAVE" if info.get("automatic", false) else "SAVE DISK", int(info.get("turn", 1)), int(info.get("players", 2))]
+
 const P = preload("res://scripts/ui/Palette.gd")
 var title := "Commander game"
 var dialog_text := ""
@@ -52,14 +68,9 @@ func _ready() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 20)
 		column.add_child(row)
-		var floppy := preload("res://scripts/app/SessionDisk.gd").new()
-		floppy.custom_minimum_size = Vector2(196, 196)
-		floppy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(floppy)
-		floppy.update_info(save_info)
-		floppy.details.hide()
-		floppy.end_button.hide()
-		floppy.resume_requested.connect(func(): confirmed.emit())
+		var plate := SavePlate.new()
+		row.add_child(plate)
+		plate.update_info(save_info)
 		var choices: Array = save_info.get("choices", [])
 		if not choices.is_empty():
 			var picker := OptionButton.new()
@@ -72,7 +83,7 @@ func _ready() -> void:
 					"Auto" if entry.automatic else "Manual", int(entry.turn), str(entry.player).left(14), timestamp.left(16)])
 			picker.item_selected.connect(func(index):
 				save_info.merge(choices[index], true)
-				floppy.update_info(save_info)
+				plate.update_info(save_info)
 				heading.text = "Resume turn %d?" % int(save_info.turn))
 			column.add_child(picker)
 		message.custom_minimum_size.x = 268

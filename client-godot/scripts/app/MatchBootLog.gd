@@ -50,14 +50,14 @@ func begin(deck: Dictionary, setup: Dictionary, resume: bool = false) -> void:
 	var players: Array = [setup.get("human", {"name": "YOU"})] + setup.get("bots", [])
 	names = ", ".join(players.map(func(player): return str(player.get("name", "PLAYER")).to_upper()))
 	rows.assign([
-		("READING SESSION: " if resume else "READING DISK: ") + disk_name,
+		("READING SESSION: " if resume else "READING DECK: ") + disk_name,
 		"COMMANDER: " + commander,
 		"%d / 100 CARDS VERIFIED" % card_count,
 		"CONNECTING LIVE ENGINE" if resume else "LOADING RULES ENGINE",
 		"SEATING PLAYERS: %d" % players.size(),
 		"RESTORING TABLE" if resume else "SHUFFLING LIBRARIES"
 	])
-	unlocked = 3 # Actual disk metadata was read and validated before insertion.
+	unlocked = 3 # Actual disk metadata was read and validated before loading.
 	done_count = 0
 	printed = 0
 	dots_age = 0

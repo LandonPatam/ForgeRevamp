@@ -2,7 +2,7 @@
 
 ## Astra computer
 
-`astra/cabinet.png` and `astra/controls.glb` are the home computer's cabinet render and live parts, from the project's own Astra model (`SingleMonitorFront/Terminal-76-Front.blend`; rendered with the party lights and PLAY button as separate layers, `astra/lamp1..4.png` and `astra/play.png`, using `tools/render-computer.py` and `tools/pack-computer.py`). `astra/floppy_base.png` and `astra/floppy_light.png` are renders of its disk model (`Floppies/Astra-Disks.blend`) made with `tools/render-floppy.py`.
+The pictures and `screens.glb` in `astra/` are renders and parts of the project's own console model (`Inset/Terminal-76-Inset.blend`), made with `tools/render-computer.py` and `tools/pack-computer.py`. `fonts/terminal.ttf` is the project's own pixel lettering, made with `tools/make-terminal-font.py`.
 
 ## Mana icons
 

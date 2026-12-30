@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://4t7xa30dlw3d"
-path="res://.godot/imported/controls.glb-65ca90d48ead85899519fa2191496dff.scn"
+uid="uid://cjtnwojcmu016"
+path="res://.godot/imported/screens.glb-6a0599ebbde345d3ba8f177a0f0f66eb.scn"
 
 [deps]
 
-source_file="res://assets/astra/controls.glb"
-dest_files=["res://.godot/imported/controls.glb-65ca90d48ead85899519fa2191496dff.scn"]
+source_file="res://assets/astra/screens.glb"
+dest_files=["res://.godot/imported/screens.glb-6a0599ebbde345d3ba8f177a0f0f66eb.scn"]
 
 [params]
 

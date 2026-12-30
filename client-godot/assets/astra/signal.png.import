@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bpmo485t5jco1"
-path="res://.godot/imported/floppy_base.png-07d935f350567a86813549f2d2d3e8b7.ctex"
+uid="uid://dgojmmwnumjvi"
+path="res://.godot/imported/signal.png-9682840f6d3167a0bb7824a33cac70e3.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/astra/floppy_base.png"
-dest_files=["res://.godot/imported/floppy_base.png-07d935f350567a86813549f2d2d3e8b7.ctex"]
+source_file="res://assets/astra/signal.png"
+dest_files=["res://.godot/imported/signal.png-9682840f6d3167a0bb7824a33cac70e3.ctex"]
 
 [params]
 

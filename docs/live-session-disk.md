@@ -1,5 +1,7 @@
 # Live session disk
 
+> The home console no longer has floppies: nothing is ejected, parked or inserted. The paused screen, retained match and FORMAT A: wipe below still apply; ignore the disk movement.
+
 Returning to Main menu keeps the Commander match without a confirmation. The camera pulls out of the table and the deck floppy returns to the carousel. The paused game's own floppy then slides partway out of the drive (`ComputerWorld.eject_parked`) and rests there, while the monitor loses the table's signal and tunes to the paused screen.
 
 `SessionDisk.gd` is that screen, over the deck console on the CRT: GAME PAUSED, deck name, turn, phase, life, RESUME GAME and END GAME. The console behind it keeps only its FIND bar, so the carousel can still be searched. A recovered online game shows ONLINE GAME, REJOIN GAME and FORGET SESSION instead. Enter and clicking the resting disk also resume. Metadata refreshes while the match is set aside.

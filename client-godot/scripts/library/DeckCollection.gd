@@ -236,8 +236,6 @@ func _build() -> void:
 		carousel.size = Vector2(size.x, 208)
 		carousel.minimum_disk_height = 140
 		carousel.maximum_disk_height = 196
-		carousel.selection_lift = 0.0
-		carousel.editor_presentation = 1.0
 		carousel.configure_editor(true)
 		carousel.deck_selected.connect(func(index): select_deck(decks[index].id))
 		carousel.new_deck_requested.connect(create_from_carousel)
@@ -472,6 +470,8 @@ func _render_decks() -> void:
 	var active: String = draft.get("id", "")
 	if not draft.is_empty() and active.is_empty(): active = "__new_deck__"
 	if active.is_empty() and app_host != null: active = app_host.selected_id
+	# A list that arrives while another deck opens must not turn back to the last one.
+	if loading_deck and not requested_deck_id.is_empty(): active = requested_deck_id
 	if carousel != null: carousel.set_decks(decks, active)
 	elif app_host != null: app_host.sync_editor_library(decks, active)
 
@@ -887,7 +887,9 @@ func _cancel_switch() -> void:
 	if not pending_switch: return
 	pending_switch = false
 	if carousel != null: carousel.select_id(draft.get("id", ""))
-	elif app_host != null: app_host.computer.select_id(draft.get("id", ""))
+	elif app_host != null:
+		if draft.get("id", "") != "": app_host.selected_id = draft.id
+		app_host.computer.select_id(draft.get("id", ""))
 
 func close_transient_ui() -> void:
 	if carousel != null: carousel.close_color_menu()

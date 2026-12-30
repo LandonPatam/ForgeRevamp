@@ -1,72 +1,85 @@
 extends Node3D
-signal disk_entering
-## The baked Astra computer. The cabinet, its light and its shadows are one
-## rendered photograph (assets/astra/cabinet.png), with its party lights and PLAY
-## button as added light; the glass and the travelling floppy are live geometry in the model's own coordinates. The camera therefore never moves or turns: zooming
-## only pans and scales its lens (`view`, in photograph pixels), which keeps
-## every live part registered with the photograph.
+## The baked home console. The cabinet, its light and its shadows are one rendered
+## photograph (assets/astra/cabinet.png) with its party lights, PLAY and key legends
+## as added light; the glass of its four screens is live geometry in the model's own
+## coordinates. The camera therefore never moves or turns: zooming only pans and
+## scales its lens (`view`, in photograph pixels), which keeps every live part
+## registered with the photograph.
 const CABINET := preload("res://assets/astra/cabinet.png")
-const MODEL := preload("res://assets/astra/controls.glb")
+const MODEL := preload("res://assets/astra/screens.glb")
 ## Photograph coordinates: half the pixels of the 5120x2880 file.
 const FRAME := Vector2(2560, 1440)
-## The render's lens is shifted: its axis meets the photograph here.
-const PRINCIPAL := Vector2(1280, 579.2)
+const PRINCIPAL := Vector2(1280, 720)
 const UNIT := 0.00028698979 # tangent per photograph pixel
-const CAMERA_POSE := Transform3D(Basis.IDENTITY, Vector3(0, 2.014, 14.95))
-## The computer's silhouette, down to the lower edge of its front panel.
-const DEVICE := Rect2(635, 79, 1291, 961)
+const CAMERA_POSE := Transform3D(Basis.IDENTITY, Vector3(0, 0.71, 19.36))
+## The whole machine's silhouette.
+const DEVICE := Rect2(168, 90, 2224, 1254)
+## The four tubes: the computer's own, and what surrounds it.
+const SCREENS := ["Main", "Party", "Friends", "Deck"]
 ## The PLAY button in its surround.
-const PLAY_KEY := Rect2(1628.5, 949, 210.5, 57.5)
+const PLAY_KEY := Rect2(1544, 763, 169, 51)
 const PLAY_PRESS_SECONDS := 0.09
-## Knobs, in the model's order. The third has no function yet.
-enum {BRIGHT_DIAL, DECK_DIAL}
-const DIAL_NAMES := ["PowerDial", "SelectDial", "ActionDial"]
-const DIAL_RADIUS := 0.205
-const DIAL_FINISHES := {
-	"Bakelite": Color("221820"), "Bead blasted aluminium": Color("99828c"),
-	"Dial faces": Color("423643"), "Porcelain enamel": Color("ffdfb8")}
-const DECK_STEP := 0.77
-const DIMMED := 0.56
-## The photographed floppy drive; Z is the feed direction and PLATE_Z the back
-## of its throat, past which the disk is out of sight.
-const PLATE_Z := 0.18
-const DRIVE_CENTER := Vector3(0.49, 0.364, PLATE_Z)
-const SLOT_WIDTH := 1.327
-const DISK_SIZE := 1.27
-## A paused game's disk rests with this much of it out of the slot.
-const PARKED_OUT := 0.72
-## It tips down as it comes out, or the camera would see only its edge.
-const PARKED_TIP := 0.17
-const DRIVE_ROTATION := Quaternion(-0.5, -0.5, -0.5, 0.5)
+## The other keys of the photograph, in the cabinet shader's order.
+const KEYS := {
+	"host": Rect2(384, 678, 147, 57), "join": Rect2(550, 678, 145, 57), "manage": Rect2(1856, 579, 327, 50),
+	"all": Rect2(246, 1072, 135, 42), "custom": Rect2(246, 1123, 135, 42), "precon": Rect2(246, 1173, 135, 42),
+	"previous": Rect2(2189, 1202, 64, 92), "next": Rect2(2261, 1202, 64, 92),
+	"edit": Rect2(2189, 1082, 133, 65)}
+## The toggle that turns the deck's colors on and off.
+const THEME_SWITCH := Rect2(1527, 243, 47, 60)
+const THEME_CENTER := Vector2(1280, 462) # ConsoleRings
+const THEME_SPEED := 1240.0 # photograph pixels a second
 var camera: Camera3D
 var view := Rect2(Vector2.ZERO, FRAME)
 var home_view := Rect2(Vector2.ZERO, FRAME)
+## Per screen: its material, and its glass as a square grid of points by UV.
+var glasses: Dictionary = {}
 var screen: MeshInstance3D
 var screen_material: ShaderMaterial
 var cabinet_material: ShaderMaterial
 ## How many of the four party lights are lit; fractions dim the last one.
 var lamps_lit := 1.0
+## How far a table has loaded, on the heartbeat bar; below zero it just beats.
+var heart_load := -1.0
 var lamp_levels := PackedFloat32Array([0, 0, 0, 0])
-var disk: Node3D
-var disk_face: MeshInstance3D
-var disk_body: MeshInstance3D
+## Per key: pressed, hovered, usable, and whether its own legend is lit.
+var key_wanted: Array[Vector4] = []
+var key_levels: Array[Vector4] = []
+## Which deck source key carries the light: its row, gliding between them.
+var source_row := 0
+var source_light := 0.0
 var animation: Tween
 var channel_animation: Tween
 var working := false
-## The paused game's disk rests in the drive.
-var parked := false
-## Lit as a resting disk rather than one passing into the drive.
-var resting := false
 var drive_log_active := false
 var drive_format_active := false
 var drive_activity := 0.0
 var drive_pulses := 0
 var launch_generation := 0
-var dials: Array[MeshInstance3D] = []
-var dial_turns: Array[Tween] = [null, null, null]
-var dial_hovers: Array[Tween] = [null, null, null]
-var deck_angle := 0.0
-var brightness := 1.0
+## The instruments: the mana meter's needle with its spring, the scope's trace and
+## the bar of online friends.
+var needle := 0.0
+var needle_speed := 0.0
+var needle_wanted := 0.0
+var curve_shown: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+var curve_wanted: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+var trace_clock := 0.0
+var trace_rush := 0.0
+var friends_online := 0
+var friends_lit := 0.0
+var signal_flash := 0.0
+## PLAY's power surge: the screens and keys slowly give up their light (`drained`)
+## and the bar gains it (`charge`), until only the chosen card and the main computer are lit.
+const CHARGE_SPEED := 0.17 # of the whole, a second
+const FLOW_SECONDS := 2.6
+var launching := false
+var drained := 0.0
+var drain_speed := 0.0
+var charge := 0.0
+var charge_speed := 0.0
+var flow := 0.0
+var flow_clock := 0.0
+var deck_dim := 0.0
 var play_held := false
 var play_hot := false
 ## How far the key is pushed in, and how brightly it is lit.
@@ -78,6 +91,10 @@ var play_down_at := 0
 var play_enabled := false
 var ready_led_animation: Tween
 var ready_led_level := 0.0
+var theme_shown: Dictionary = {}
+var theme_wanted: Dictionary = {}
+var theme_spread: Tween
+var switch_travel: Tween
 
 func _ready() -> void:
 	var environment := WorldEnvironment.new()
@@ -91,19 +108,7 @@ func _ready() -> void:
 	add_child(camera)
 	camera.make_current()
 	_build_cabinet()
-	_build_controls()
-	disk = Node3D.new()
-	add_child(disk)
-	disk_body = MeshInstance3D.new()
-	disk_body.mesh = _floppy_body()
-	disk.add_child(disk_body)
-	disk_face = MeshInstance3D.new()
-	var face := QuadMesh.new()
-	face.size = Vector2.ONE
-	disk_face.mesh = face
-	disk_face.position.z = 0.022
-	disk.add_child(disk_face)
-	disk.hide()
+	_build_screens()
 	set_view(home_view)
 
 func _shader(path: String) -> ShaderMaterial:
@@ -115,8 +120,14 @@ func _build_cabinet() -> void:
 	cabinet_material = _shader("AstraCabinet.gdshader")
 	cabinet_material.set_shader_parameter("cabinet", CABINET)
 	cabinet_material.set_shader_parameter("ready_glow", 0.0)
-	for layer in ["lamp1", "lamp2", "lamp3", "lamp4", "play"]: cabinet_material.set_shader_parameter(layer, load("res://assets/astra/%s.png" % layer))
+	for layer in ["room", "signal", "lamp1", "lamp2", "lamp3", "lamp4", "heart", "play", "keys_party", "keys_friends", "legends_party", "legends_friends"]: cabinet_material.set_shader_parameter(layer, load("res://assets/astra/%s.png" % layer))
 	cabinet_material.set_shader_parameter("lamps", lamp_levels)
+	var rects: Array[Vector4] = []
+	for rect in KEYS.values():
+		rects.append(Vector4(rect.position.x, rect.position.y, rect.size.x, rect.size.y))
+		key_wanted.append(Vector4(0, 0, 1, 1))
+		key_levels.append(Vector4(0, 0, 0, 1))
+	cabinet_material.set_shader_parameter("key_rects", rects)
 	var plane := QuadMesh.new()
 	plane.size = Vector2.ONE * 400.0
 	var backdrop := MeshInstance3D.new()
@@ -125,26 +136,44 @@ func _build_cabinet() -> void:
 	backdrop.transform = CAMERA_POSE * Transform3D(Basis.IDENTITY, Vector3(0, 0, -60))
 	add_child(backdrop)
 
-func _build_controls() -> void:
+func _build_screens() -> void:
 	var rig := MODEL.instantiate()
 	add_child(rig)
-	screen = rig.get_node("MenuSurface")
-	screen_material = _shader("AstraGlass.gdshader")
-	screen_material.set_shader_parameter("cabinet", CABINET)
+	for title in SCREENS:
+		var node := rig.get_node(title + "Screen") as MeshInstance3D
+		var material := _shader("AstraGlass.gdshader" if title == "Main" else "ConsoleGlass.gdshader")
+		material.set_shader_parameter("cabinet", CABINET)
+		if title == "Main": material.set_shader_parameter("sunset", load("res://assets/astra/sunset.png"))
+		else:
+			# Fainter behind the cards.
+			material.set_shader_parameter("ring_strength", 0.38 if title == "Deck" else 0.5)
+			material.set_shader_parameter("haze", float(title == "Deck"))
+			material.set_shader_parameter("lettering", float(title != "Deck"))
+		node.material_override = material
+		# The glass is modelled as an even grid, so its points double as a lookup.
+		var arrays := node.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var side := roundi(sqrt(vertices.size()))
+		var points := PackedVector3Array()
+		points.resize(side * side)
+		for index in vertices.size():
+			points[roundi(uvs[index].y * (side - 1)) * side + roundi(uvs[index].x * (side - 1))] = node.transform * vertices[index]
+		glasses[title] = {"material": material, "points": points, "side": side}
+	var tubes: Array[Vector4] = []
+	for title in ["Party", "Friends", "Deck"]:
+		var area := Rect2(photo_point(glasses[title].points[0]), Vector2.ZERO)
+		for point in glasses[title].points: area = area.expand(photo_point(point))
+		tubes.append(Vector4(area.position.x, area.position.y, area.size.x, area.size.y))
+	cabinet_material.set_shader_parameter("tube_rects", tubes)
+	_show_surge(0.0)
+	screen = rig.get_node("MainScreen")
+	screen_material = glasses.Main.material
+	var tube := Rect2(photo_point(glasses.Main.points[0]), Vector2.ZERO)
+	for point in glasses.Main.points: tube = tube.expand(photo_point(point))
+	screen_material.set_shader_parameter("glass_aspect", tube.size.aspect())
 	for parameter in ["clean_view", "projection_blend"]: screen_material.set_shader_parameter(parameter, 0.0)
 	for parameter in ["channel_progress", "reveal_progress"]: screen_material.set_shader_parameter(parameter, -1.0)
-	screen_material.set_shader_parameter("brightness", brightness)
-	screen.material_override = screen_material
-	for dial_name in DIAL_NAMES:
-		var dial := rig.get_node(dial_name) as MeshInstance3D
-		dials.append(dial)
-		# The photograph shows its own knobs until their controls are decided; the
-		# live ones still carry the turns and hit areas.
-		dial.hide()
-		for index in dial.mesh.get_surface_count():
-			var material := _shader("AstraDial.gdshader")
-			material.set_shader_parameter("tint", DIAL_FINISHES.get(dial.mesh.surface_get_material(index).resource_name, Color("392d34")))
-			dial.set_surface_override_material(index, material)
 
 # --- Lens -------------------------------------------------------------------
 
@@ -168,9 +197,9 @@ func at_home() -> bool:
 ## A window-shaped piece of the photograph lying entirely on the glass.
 func glass_view(viewport_size: Vector2) -> Rect2:
 	var aspect := viewport_size.x / viewport_size.y
-	var width := minf(620.0, 620.0 * aspect)
+	var width := minf(470.0, 470.0 * aspect)
 	var extent := Vector2(width, width / aspect)
-	return Rect2(Vector2(1114, 507.4) - extent * 0.5, extent)
+	return Rect2(Vector2(1153.5, 422.5) - extent * 0.5, extent)
 
 func _move_view(tween: Tween, target: Callable, duration: float) -> void:
 	var from := view
@@ -188,75 +217,157 @@ func window_point(world_point: Vector3) -> Vector2:
 func _viewport_size() -> Vector2:
 	return get_viewport().get_visible_rect().size
 
-## World position of a window point at this distance in front of the camera.
-func _window_position(point: Vector2, depth: float) -> Vector3:
-	var photo := view.position + point * view.size / _viewport_size() - PRINCIPAL
-	return CAMERA_POSE * Vector3(photo.x * UNIT * depth, -photo.y * UNIT * depth, -depth)
+## A point on one screen's curved glass.
+func screen_point(uv: Vector2, title := "Main") -> Vector3:
+	var side: int = glasses[title].side
+	var points: PackedVector3Array = glasses[title].points
+	var at := uv * (side - 1)
+	# Past the edge the outermost cell carries on, so a drag can leave the glass.
+	var cell := Vector2i(clampi(floori(at.x), 0, side - 2), clampi(floori(at.y), 0, side - 2))
+	var part := at - Vector2(cell)
+	var first := cell.y * side + cell.x
+	return points[first].lerp(points[first + 1], part.x).lerp(points[first + side].lerp(points[first + side + 1], part.x), part.y)
 
-## The curved glass, fitted to the model's MenuSurface UVs.
-func screen_point(uv: Vector2) -> Vector3:
-	var q := uv * 2.0 - Vector2.ONE
-	return Vector3(
-		-0.682 + 1.449 * q.x - 0.074 * q.x * q.y * q.y,
-		2.309 - 1.404 * q.y + 0.0465 * q.x * q.x * q.y,
-		0.6326 - 0.1992 * q.y * q.y - 0.2242 * q.x * q.x)
-
-func screen_uv(point: Vector2) -> Vector2:
+## Where on this screen a window point lies; (-1, -1) off its glass unless `loose`.
+func screen_uv(point: Vector2, title := "Main", loose := false) -> Vector2:
 	var uv := Vector2(0.5, 0.5)
 	for iteration in range(8):
-		var here := window_point(screen_point(uv))
-		var across := (window_point(screen_point(uv + Vector2(0.01, 0))) - here) * 100.0
-		var down := (window_point(screen_point(uv + Vector2(0, 0.01))) - here) * 100.0
+		var here := window_point(screen_point(uv, title))
+		var across := (window_point(screen_point(uv + Vector2(0.01, 0), title)) - here) * 100.0
+		var down := (window_point(screen_point(uv + Vector2(0, 0.01), title)) - here) * 100.0
 		var area := across.cross(down)
 		if absf(area) < 0.0001: return Vector2(-1, -1)
 		var miss := point - here
 		uv += Vector2(miss.cross(down), across.cross(miss)) / area
 		uv = uv.clamp(Vector2(-0.5, -0.5), Vector2(1.5, 1.5))
-	return uv if Rect2(0, 0, 1, 1).has_point(uv) else Vector2(-1, -1)
+	return uv if loose or Rect2(0, 0, 1, 1).has_point(uv) else Vector2(-1, -1)
 
-# --- Knobs ------------------------------------------------------------------
-
-func dial_rect(index: int) -> Rect2:
-	var center := dials[index].position + Vector3(0, 0, 0.1)
-	var bounds := Rect2(window_point(center), Vector2.ZERO)
-	for offset in [Vector3.LEFT, Vector3.RIGHT, Vector3.UP, Vector3.DOWN]:
-		bounds = bounds.expand(window_point(center + offset * DIAL_RADIUS))
+## The window bounds of a part of one screen's picture (in UV).
+func screen_rect(title: String, part := Rect2(0, 0, 1, 1)) -> Rect2:
+	var bounds := Rect2(window_point(screen_point(part.position, title)), Vector2.ZERO)
+	for corner in [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0.5, 0), Vector2(0.5, 1), Vector2(0, 0.5), Vector2(1, 0.5)]:
+		bounds = bounds.expand(window_point(screen_point(part.position + part.size * corner, title)))
 	return bounds
 
-func set_dial_hover(index: int, hot: bool) -> void:
-	var level := 1.0 if hot else 0.0
-	if dial_hovers[index] != null: dial_hovers[index].kill()
-	dial_hovers[index] = create_tween()
-	dial_hovers[index].tween_method(_set_dial_glow.bind(index), _dial_glow(index), level, 0.10)
+func photo_rect(rect: Rect2) -> Rect2:
+	return Rect2((rect.position - view.position) * _viewport_size() / view.size, rect.size * _viewport_size() / view.size)
 
-func _dial_glow(index: int) -> float:
-	var value: Variant = (dials[index].get_surface_override_material(0) as ShaderMaterial).get_shader_parameter("hover")
-	return float(value) if value != null else 0.0
+# --- Keys -------------------------------------------------------------------
 
-func _set_dial_glow(value: float, index: int) -> void:
-	for surface in dials[index].mesh.get_surface_count():
-		(dials[index].get_surface_override_material(surface) as ShaderMaterial).set_shader_parameter("hover", value)
+func key_rect(key: String) -> Rect2: return photo_rect(KEYS[key])
 
-func turn_dial(index: int, angle: float, seconds := 0.19) -> void:
-	if dial_turns[index] != null: dial_turns[index].kill()
-	dial_turns[index] = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	dial_turns[index].tween_property(dials[index], "rotation:z", angle, seconds)
+## `part`: 0 pressed, 1 hovered, 2 usable, 3 its own legend is lit.
+func set_key(key: String, part: int, value: float) -> void:
+	key_wanted[KEYS.keys().find(key)][part] = value
 
-func step_deck_dial(direction: int) -> void:
-	deck_angle -= DECK_STEP * direction
-	turn_dial(DECK_DIAL, deck_angle)
+# --- Instruments --------------------------------------------------------------
 
-func set_brightness(value: float, animated := true) -> void:
-	brightness = value
-	screen_material.set_shader_parameter("brightness", value)
-	var angle := 1.55 if value < 0.8 else 0.0
-	if animated: turn_dial(BRIGHT_DIAL, angle)
-	else: dials[BRIGHT_DIAL].rotation.z = angle
+## The chosen deck: its average mana value (the scale runs from 1 to 5) and its curve.
+func show_deck(average: float, curve: Array) -> void:
+	needle_wanted = clampf((average - 1.0) / 4.0, 0.0, 1.0) if average > 0.0 else 0.0
+	var most := 0.0
+	for count in curve: most += float(count) * float(count)
+	most = sqrt(most)
+	for index in 8: curve_wanted[index] = 1.3 * float(curve[index]) / most if most > 0.0 and index < curve.size() else 0.0
+
+func show_friends(count: int) -> void:
+	if count > friends_online: signal_flash = 1.0
+	friends_online = count
+
+func _move_instruments(delta: float) -> void:
+	var step := minf(delta, 0.05)
+	# A real needle overshoots a little, then settles.
+	needle_speed += ((needle_wanted - needle) * 90.0 - needle_speed * 9.0) * step
+	needle = clampf(needle + needle_speed * step, -0.04, 1.04)
+	for index in 8: curve_shown[index] = lerpf(curve_shown[index], curve_wanted[index], 1.0 - exp(-delta * 5.0))
+	trace_rush = move_toward(trace_rush, 1.0 if heart_load >= 0.0 else 0.0, delta * 2.0)
+	trace_clock = fmod(trace_clock + delta * (0.75 + 3.0 * trace_rush), TAU * 100.0)
+	friends_lit = move_toward(friends_lit, float(mini(friends_online, 8)), delta * 4.0)
+	signal_flash = move_toward(signal_flash, 0.0, delta / 1.1)
+	for value in [["needle", needle], ["curve", curve_shown], ["trace_clock", trace_clock], ["trace_rush", trace_rush], ["friends_lit", friends_lit], ["signal_flash", signal_flash]]: cabinet_material.set_shader_parameter(value[0], value[1])
+
+# --- The deck's colors --------------------------------------------------------
+
+## An ArtPalette pair, or empty for the photograph's own colors. A pair that comes
+## while another is still spreading waits its turn; only the latest does.
+func set_theme(pair: Dictionary, animated := true) -> void:
+	theme_wanted = pair
+	if theme_spread != null and theme_spread.is_running() and animated: return
+	if theme_wanted == theme_shown: return
+	if theme_spread != null: theme_spread.kill()
+	_theme_parameter("theme_from", _theme_vector(theme_shown))
+	_theme_parameter("theme_from_on", float(not theme_shown.is_empty()))
+	theme_shown = theme_wanted
+	_theme_parameter("theme_to", _theme_vector(theme_shown))
+	_theme_parameter("theme_to_on", float(not theme_shown.is_empty()))
+	if not animated:
+		_theme_parameter("theme_front", 4000.0)
+		return
+	# Far enough to cross the whole window, however wide.
+	var reach := 100.0
+	for corner in [view.position, view.end, Vector2(view.position.x, view.end.y), Vector2(view.end.x, view.position.y)]: reach = maxf(reach, corner.distance_to(THEME_CENTER) + 100.0)
+	theme_spread = create_tween()
+	theme_spread.tween_method(func(value: float): _theme_parameter("theme_front", value), 0.0, reach, clampf(reach / THEME_SPEED, 0.9, 1.7)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	theme_spread.finished.connect(func(): _theme_parameter("theme_front", 4000.0); set_theme.call_deferred(theme_wanted))
+
+func _theme_vector(pair: Dictionary) -> Vector4:
+	return Vector4.ZERO if pair.is_empty() else Vector4(pair.primary.x, pair.primary.y, pair.secondary.x, pair.secondary.y)
+
+func _theme_parameter(parameter: String, value: Variant) -> void:
+	cabinet_material.set_shader_parameter(parameter, value)
+	for title in glasses: glasses[title].material.set_shader_parameter(parameter, value)
+
+func set_theme_switch(on: bool, animated := true) -> void:
+	if switch_travel != null: switch_travel.kill()
+	if not animated:
+		cabinet_material.set_shader_parameter("switch_down", 0.0 if on else 1.0)
+		return
+	switch_travel = create_tween()
+	switch_travel.tween_method(func(value: float): cabinet_material.set_shader_parameter("switch_down", value), 1.0 if on else 0.0, 0.0 if on else 1.0, 0.08)
+
+# --- Power surge --------------------------------------------------------------
+
+## PLAY charges the bar until the table shows; anything else lets the light back.
+func set_surge(on: bool) -> void:
+	launching = on
+	if not on: return
+	drained = 0.0
+	drain_speed = 0.0
+	charge = 0.0
+	charge_speed = 0.0
+	flow = 0.0
+	flow_clock = 0.0
+
+func _move_surge(delta: float) -> void:
+	if launching:
+		# The log is put away once full, while the table appears: stay charged.
+		var loaded := heart_load if heart_load >= 0.0 else 1.0
+		# Steady however the load jumps; once it is full the rest takes half a second,
+		# so the bar is never behind the table.
+		# It runs a little ahead of the load, but only a full load fills it.
+		var goal := minf(loaded + 0.16, 0.95) if loaded < 1.0 else 1.0
+		var hurry := 2.0 if loaded >= 1.0 else 0.0
+		charge_speed = lerpf(charge_speed, clampf((goal - charge) * 1.8, 0.0, maxf(CHARGE_SPEED, hurry * (1.0 - charge))), 1.0 - exp(-delta * 5.0))
+		drain_speed = lerpf(drain_speed, clampf((minf(loaded + 0.2, 1.0) - drained) * 1.8, 0.0, CHARGE_SPEED), 1.0 - exp(-delta * 5.0))
+		charge = minf(charge + charge_speed * delta, goal)
+		if loaded >= 1.0: charge = move_toward(charge, 1.0, delta * 0.3)
+		drained = minf(drained + drain_speed * delta, 1.0)
+		flow_clock = fmod(flow_clock + delta / FLOW_SECONDS, 1.0)
+	elif drained > 0.0: drained = move_toward(drained, 0.0, delta / 1.1)
+	flow = move_toward(flow, 1.0 if launching and charge < 1.0 else 0.0, delta * 2.0)
+	_show_surge(drained)
+
+func _show_surge(level: float) -> void:
+	deck_dim = smoothstep(0.0, 0.75, level)
+	glasses.Deck.material.set_shader_parameter("glow_dim", deck_dim)
+	for title in ["Party", "Friends"]: glasses[title].material.set_shader_parameter("picture_dim", level * 0.86)
+	cabinet_material.set_shader_parameter("drained", level)
+	cabinet_material.set_shader_parameter("surge_run", flow_clock)
+	cabinet_material.set_shader_parameter("surge_flow", flow)
 
 # --- PLAY -------------------------------------------------------------------
 
-func play_rect() -> Rect2:
-	return Rect2((PLAY_KEY.position - view.position) * _viewport_size() / view.size, PLAY_KEY.size * _viewport_size() / view.size)
+func play_rect() -> Rect2: return photo_rect(PLAY_KEY)
 
 func set_play_enabled(value: bool) -> void:
 	play_enabled = value
@@ -314,152 +425,31 @@ func _set_ready_led_level(value: float) -> void:
 	ready_led_level = value
 	cabinet_material.set_shader_parameter("ready_glow", value)
 
-# --- Floppy -----------------------------------------------------------------
-
-func set_disk_face(texture: Texture2D, color: Color) -> void:
-	resting = false
-	for part in [disk_face, disk_body]:
-		var material := _shader("AstraDisk.gdshader")
-		var is_body: bool = part == disk_body
-		material.set_shader_parameter("is_body", is_body)
-		material.set_shader_parameter("has_texture", not is_body and texture != null)
-		material.set_shader_parameter("face_color", color if is_body else Color("45636d"))
-		material.set_shader_parameter("plate_z", PLATE_Z)
-		if not is_body and texture != null: material.set_shader_parameter("face_texture", texture)
-		part.material_override = material
-
-## Where a real-size disk looks exactly like its carousel copy.
-func _carousel_pose(cover: Rect2, tilt: float) -> Transform3D:
-	var depth := DISK_SIZE * _viewport_size().x / (view.size.x * UNIT * maxf(1.0, cover.size.x))
-	var facing := CAMERA_POSE.basis.get_rotation_quaternion() * Quaternion(Vector3.BACK, -tilt)
-	return Transform3D(Basis(facing), _window_position(cover.get_center(), depth))
-
-func insert_deck(texture: Texture2D, cover: Rect2, tilt: float = 0.0, color: Color = Color("c9a34e")) -> bool:
-	launch_generation += 1
-	var generation := launch_generation
-	working = true
-	set_disk_face(texture, color)
-	var start := _carousel_pose(cover, tilt)
-	disk.position = start.origin
-	disk.quaternion = start.basis.get_rotation_quaternion()
-	disk.scale = Vector3.ONE * DISK_SIZE
-	disk.show()
-	animation = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	animation.set_parallel(true)
-	# Finish the lift and turn clear of the cabinet, then feed straight in.
-	animation.tween_property(disk, "position", DRIVE_CENTER + Vector3(0, 0, DISK_SIZE * 0.5 + 0.60), 0.70)
-	animation.tween_property(disk, "quaternion", DRIVE_ROTATION, 0.70)
-	animation.chain().tween_property(disk, "position", DRIVE_CENTER + Vector3(0, 0, DISK_SIZE * 0.5 + 0.03), 0.30).set_trans(Tween.TRANS_SINE)
-	animation.chain().tween_callback(func(): disk_entering.emit())
-	animation.chain().tween_property(disk, "position:z", PLATE_Z - DISK_SIZE * 0.5 - 0.02, 0.95).set_trans(Tween.TRANS_SINE)
-	var running := animation
-	while running.is_running(): await get_tree().process_frame
-	if generation != launch_generation: return false
-	disk.hide()
-	return true
-
-func eject_deck(cover: Rect2, tilt: float, disconnect_texture: Texture2D = null) -> void:
-	working = true
-	disk.position = DRIVE_CENTER - Vector3(0, 0, DISK_SIZE * 0.5 + 0.02)
-	disk.quaternion = DRIVE_ROTATION
-	disk.scale = Vector3.ONE * DISK_SIZE
-	disk.show()
-	# Lose the signal as the session disk starts clearing the drive contacts.
-	# Its independent tween overlaps the physical ejection without pausing it.
-	if disconnect_texture != null: change_channel(disconnect_texture, 0.28)
-	var landing := _carousel_pose(cover, tilt)
-	animation = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	animation.tween_property(disk, "position:z", PLATE_Z + DISK_SIZE * 0.5 + 0.12, 0.65)
-	animation.set_parallel(true)
-	animation.chain().tween_property(disk, "position", landing.origin, 0.95)
-	animation.tween_property(disk, "quaternion", landing.basis.get_rotation_quaternion(), 0.95)
-	await animation.finished
-	disk.hide()
-	working = false
-
-## Holds the disk with this much of it out of the slot.
-func _hold_in_drive(out: float) -> void:
-	var tip := Quaternion(Vector3.RIGHT, PARKED_TIP * clampf(out / PARKED_OUT, 0.0, 1.0))
-	disk.position = Vector3(DRIVE_CENTER.x, DRIVE_CENTER.y, PLATE_Z) + tip * Vector3(0, 0, out - DISK_SIZE * 0.5)
-	disk.quaternion = tip * DRIVE_ROTATION
-	disk.scale = Vector3.ONE * DISK_SIZE
-
-func _place_in_drive(out: float) -> void:
-	resting = true
-	_hold_in_drive(out)
-	disk.show()
-	_fade_disk(1.0)
-
-func _fade_disk(value: float) -> void:
-	for part in [disk_face, disk_body]: part.material_override.set_shader_parameter("fade", value)
-
-func park_disk(face: Texture2D, color: Color) -> void:
-	if parked: return
-	parked = true
-	set_disk_face(face, color)
-	_place_in_drive(PARKED_OUT)
-
-func remove_parked() -> void:
-	if parked: disk.hide()
-	parked = false
-
-func fade_parked() -> void:
-	if not parked: return
-	parked = false
-	var fade := create_tween()
-	fade.tween_method(_fade_disk, 1.0, 0.0, 0.18)
-	fade.tween_callback(func():
-		disk.hide()
-		_fade_disk(1.0))
-
-## The paused disk slides partway out while the monitor loses the table's signal.
-func eject_parked(face: Texture2D, color: Color, signal_texture: Texture2D) -> void:
-	working = true
-	set_disk_face(face, color)
-	_place_in_drive(-0.02)
-	change_channel(signal_texture, 0.28)
-	animation = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	animation.tween_method(_hold_in_drive, -0.02, PARKED_OUT, 0.98)
-	await animation.finished
-	parked = true
-	working = false
-
-func insert_parked(face: Texture2D, color: Color) -> void:
-	launch_generation += 1
-	park_disk(face, color)
-	parked = false
-	working = true
-	disk_entering.emit()
-	animation = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	animation.tween_method(_hold_in_drive, PARKED_OUT, -0.02, 0.75)
-	var running := animation
-	while running.is_running(): await get_tree().process_frame
-	if not parked: disk.hide()
-
-## Window bounds of the disk's exposed part, with room to click it.
-func parked_rect() -> Rect2:
-	var bounds := Rect2(window_point(Vector3(DRIVE_CENTER.x, DRIVE_CENTER.y, PLATE_Z)), Vector2.ZERO)
-	for x in [-0.5, 0.5]:
-		for out in [0.0, PARKED_OUT]: bounds = bounds.expand(window_point(Vector3(DRIVE_CENTER.x + x * DISK_SIZE, DRIVE_CENTER.y, PLATE_Z) + Quaternion(Vector3.RIGHT, PARKED_TIP) * Vector3(0, 0, out)))
-	return bounds.grow_individual(0, 6, 0, 6)
+# --- Lights -----------------------------------------------------------------
 
 func pulse_drive() -> void:
 	drive_activity = 0.20
 	drive_pulses += 1
 
 func _process(delta: float) -> void:
-	if disk.visible:
-		var near := 0.2 if resting else 1.0 - smoothstep(0.6, 5.0, disk.position.distance_to(DRIVE_CENTER))
-		for part in [disk_face, disk_body]: part.material_override.set_shader_parameter("approach", near)
+	_move_instruments(delta)
+	_move_surge(delta)
 	var changed := false
 	for index in 4:
 		var wanted := clampf(lamps_lit - index, 0, 1)
 		if is_equal_approx(lamp_levels[index], wanted): continue
 		lamp_levels[index] = move_toward(lamp_levels[index], wanted, delta * 5.0)
 		changed = true
+	cabinet_material.set_shader_parameter("heart_load", charge if launching else heart_load)
 	if changed: cabinet_material.set_shader_parameter("lamps", lamp_levels)
+	for index in key_levels.size():
+		for part in 4: key_levels[index][part] = move_toward(key_levels[index][part], key_wanted[index][part], delta * (14.0 if part == 0 else 8.0))
+	cabinet_material.set_shader_parameter("key_states", key_levels)
+	source_light = lerpf(source_light, source_row, 1.0 - exp(-delta * 16.0))
+	cabinet_material.set_shader_parameter("source_light", source_light)
 	# PLAY glows while it can be pressed, and flares with online ready changes.
 	var glow := (1.3 if play_hot else 1.0) if play_enabled or play_held else 0.12
+	if launching: glow = lerpf(1.0, 0.12, drained)
 	play_light = move_toward(play_light, glow, delta * 5.0)
 	cabinet_material.set_shader_parameter("play_light", play_light * (1.0 - 0.3 * play_depth) + 0.5 * ready_led_level)
 	drive_activity = maxf(0, drive_activity - delta)
@@ -472,6 +462,9 @@ func _process(delta: float) -> void:
 
 func set_display(texture: Texture2D) -> void:
 	screen_material.set_shader_parameter("display_texture", texture)
+
+func set_screen(title: String, texture: Texture2D) -> void:
+	glasses[title].material.set_shader_parameter("display_texture", texture)
 
 func _screen(parameter: String, value: float) -> void:
 	screen_material.set_shader_parameter(parameter, value)
@@ -527,8 +520,6 @@ func reset_view() -> void:
 	drive_log_active = false
 	drive_format_active = false
 	drive_activity = 0.0
-	disk.hide()
-	parked = false
 	set_view(home_view)
 	_screen("clean_view", 0.0)
 	_screen("projection_blend", 0.0)
@@ -559,32 +550,3 @@ func change_channel(texture: Texture2D, delay: float = 0.0) -> void:
 	if generation != launch_generation: return
 	set_display(texture)
 	screen_material.set_shader_parameter("channel_progress", -1.0)
-
-func _floppy_body() -> ArrayMesh:
-	# Closed thin shell with the same clipped upper-left corner as the face.
-	var outline := PackedVector2Array([
-		Vector2(-0.494, 0.397), Vector2(-0.420, 0.472), Vector2(0.494, 0.472),
-		Vector2(0.494, -0.472), Vector2(-0.494, -0.472)])
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	tool.set_smooth_group(-1)
-	for index in range(outline.size()):
-		var next := (index + 1) % outline.size()
-		var a := Vector3(outline[index].x, outline[index].y, -0.02)
-		var b := Vector3(outline[next].x, outline[next].y, -0.02)
-		_tri(tool, a, b, b + Vector3(0, 0, 0.04))
-		_tri(tool, a, b + Vector3(0, 0, 0.04), a + Vector3(0, 0, 0.04))
-	var indices := Geometry2D.triangulate_polygon(outline)
-	for triangle in range(0, indices.size(), 3):
-		var a := Vector3(outline[indices[triangle]].x, outline[indices[triangle]].y, -0.02)
-		var b := Vector3(outline[indices[triangle + 1]].x, outline[indices[triangle + 1]].y, -0.02)
-		var c := Vector3(outline[indices[triangle + 2]].x, outline[indices[triangle + 2]].y, -0.02)
-		_tri(tool, a, b, c)
-		_tri(tool, c + Vector3(0, 0, 0.04), b + Vector3(0, 0, 0.04), a + Vector3(0, 0, 0.04))
-	tool.generate_normals()
-	return tool.commit()
-
-func _tri(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
-	tool.add_vertex(a)
-	tool.add_vertex(b)
-	tool.add_vertex(c)

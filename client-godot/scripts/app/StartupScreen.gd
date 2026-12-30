@@ -1,11 +1,12 @@
 extends Control
+## The first screen: the main computer's own, filling the window, in the colors the
+## console last wore. It then shrinks into that monitor (Application._finish_startup).
 signal quit_requested
 signal verification_started
 const Segments = preload("res://scripts/app/StartupSegments.gd")
-const INK := Color("ffe2b0")
-const DIM := Color("b87a45")
-const DARK := Color("1c070c")
-const RED := Color("ff8f9c")
+const Console = preload("res://scripts/app/DeckConsole.gd")
+const INK := Console.INK
+const DIM := Console.DIM
 const STAGES := ["starting", "cards", "catalog", "connecting", "ready", "online", "complete"]
 const VALUES := [0.0, 0.08, 0.55, 0.82, 0.90, 0.95, 1.0]
 # Visual estimates ease forward while a real milestone is in progress. These
@@ -13,9 +14,13 @@ const VALUES := [0.0, 0.08, 0.55, 0.82, 0.90, 0.95, 1.0]
 const ESTIMATE_CAPS := [0.0, 0.72, 0.84, 0.90, 0.94, 0.97]
 const ESTIMATE_SECONDS := [1.0, 18.0, 6.0, 5.0, 5.0, 5.0]
 const SERVICES := ["FORGE RUNTIME", "CARD RULES DATABASE", "CARD / PRINTING CATALOG", "DECK LIBRARY SERVICE", "CLIENT CONNECTION", "COMMANDER DECKS"]
+## The column stays inside the part that fits on the nearly square tube.
+const LEFT := 286.0
+const RIGHT := 994.0
 var progress: Control
 var quit_button: Button
-var font: SystemFont
+var font: Font
+var glow: ColorRect
 var failed := false
 var phase := "connecting"
 var stage_index := 0
@@ -32,19 +37,30 @@ var stage_start_value := 0.0
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	font = SystemFont.new()
-	font.font_names = PackedStringArray(["Consolas", "Cascadia Mono", "DejaVu Sans Mono"])
-	font.font_weight = 500
-	font.font_italic = false
+	font = preload("res://scripts/app/PixelFont.gd").font()
+	glow = ColorRect.new()
+	glow.show_behind_parent = true
+	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	glow.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://scripts/app/StartupGlow.gdshader")
+	material.set_shader_parameter("sunset", preload("res://assets/astra/sunset.png"))
+	var pair: Dictionary = preload("res://scripts/app/ComputerMenu.gd").last_theme()
+	if not pair.is_empty():
+		material.set_shader_parameter("theme_to", Vector4(pair.primary.x, pair.primary.y, pair.secondary.x, pair.secondary.y))
+		material.set_shader_parameter("theme_to_on", 1.0)
+	glow.material = material
+	add_child(glow)
 	progress = Segments.new()
 	add_child(progress)
 	quit_button = Button.new()
-	quit_button.text = "[ ESC - QUIT ]"
+	quit_button.text = "ESC / QUIT"
+	quit_button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	quit_button.add_theme_font_override("font", font)
 	for state in ["normal", "hover", "pressed", "focus"]:
 		quit_button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-	quit_button.add_theme_color_override("font_color", INK)
-	quit_button.add_theme_color_override("font_hover_color", Color.WHITE)
+	for state in ["", "focus_"]: quit_button.add_theme_color_override("font_%scolor" % state, DIM)
+	for state in ["hover_", "pressed_", "hover_pressed_"]: quit_button.add_theme_color_override("font_%scolor" % state, Console.PANEL)
 	quit_button.pressed.connect(func(): quit_requested.emit())
 	add_child(quit_button)
 	resized.connect(_layout)
@@ -55,11 +71,12 @@ func _layout() -> void:
 	layout_origin = (size - Vector2(1280, 800) * layout_scale) * 0.5
 	pivot_offset = size * 0.5
 	if progress == null: return
-	progress.position = layout_origin + Vector2(84, 642) * layout_scale
-	progress.size = Vector2(1112, 24) * layout_scale
-	quit_button.position = layout_origin + Vector2(1030, 694) * layout_scale
-	quit_button.size = Vector2(180, 30) * layout_scale
-	quit_button.add_theme_font_size_override("font_size", maxi(12, roundi(15 * layout_scale)))
+	glow.material.set_shader_parameter("aspect", size.x / maxf(size.y, 1.0))
+	progress.position = _at(Vector2(LEFT, 598))
+	progress.size = Vector2(572, 26) * layout_scale
+	quit_button.position = _at(Vector2(RIGHT - 160, 700))
+	quit_button.size = Vector2(160, 34) * layout_scale
+	quit_button.add_theme_font_size_override("font_size", maxi(12, roundi(22 * layout_scale)))
 	queue_redraw()
 
 func present(heading: String, message: String, stage: String) -> void:
@@ -118,73 +135,44 @@ func _process(delta: float) -> void:
 		progress.value = move_toward(progress.value, goal, delta * 0.22)
 	queue_redraw()
 
-func _text(at: Vector2, text: String, font_size: int = 17, ink: Color = INK) -> void:
-	draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, ink)
+## From the 1280x800 design to the window. Lettering is drawn at its final size, not stretched.
+func _at(point: Vector2) -> Vector2: return (layout_origin + point * layout_scale).round()
 
-func _panel(rect: Rect2, heading: String) -> void:
-	draw_rect(rect, DIM, false, 1.0)
-	draw_rect(Rect2(rect.position + Vector2(12, -11), Vector2(heading.length() * 10 + 20, 23)), DARK)
-	_text(rect.position + Vector2(22, 6), heading, 17)
+func _width(text: String, font_size: int) -> float:
+	return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, roundi(font_size * layout_scale))).x / layout_scale
 
-func _row(y: float, label: String, value: String, ready: bool = false) -> void:
-	_text(Vector2(94, y), label, 18, DIM)
-	_text(Vector2(328, y), value, 18, INK if ready else DIM)
+func _text(at: Vector2, text: String, font_size: int, ink: Color = INK) -> void:
+	draw_string(font, _at(at), text, HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, roundi(font_size * layout_scale)), ink)
+
+func _right_text(at: Vector2, text: String, font_size: int, ink: Color = INK) -> void:
+	_text(at - Vector2(_width(text, font_size), 0), text, font_size, ink)
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("0f0407"))
 	if font == null: return
-	draw_set_transform(layout_origin, 0.0, Vector2.ONE * layout_scale)
-	var bounds := Rect2(40, 48, 1200, 704)
-	draw_rect(bounds.grow(5), Color(0.62, 0.16, 0.18, 0.16), false, 6)
-	draw_rect(bounds, DARK)
-	draw_rect(bounds, INK, false, 2)
-	draw_rect(bounds.grow(-7), DIM, false, 1)
-	_text(Vector2(64, 81), "ForgeCheck 1.0", 23)
-	_text(Vector2(774, 81), "COMMANDER SYSTEM DIAGNOSTICS", 18, DIM)
-	draw_line(Vector2(48, 97), Vector2(1232, 97), DIM)
-	var active := 0 if stage_index < 2 else (1 if stage_index < 4 else (2 if stage_index < 6 else 3))
-	var tabs := ["SYSTEM", "SERVICES", "LIBRARY", "STATUS"]
-	for index in range(4):
-		var x := 82.0 + index * 192.0
-		if index == active: draw_rect(Rect2(x - 12, 106, 150, 27), INK)
-		_text(Vector2(x, 126), tabs[index], 18, DARK if index == active else DIM)
-	_text(Vector2(1025, 126), "MODE: BOOT", 15, DIM)
-	draw_line(Vector2(48, 143), Vector2(1232, 143), DIM)
-	_panel(Rect2(72, 167, 1136, 225), "CONFIGURATION INFORMATION")
-	_row(208, "Operating mode", "COMMANDER", true)
-	_row(239, "Forge runtime", "RUNNING" if stage_index >= 1 else "INITIALIZING", stage_index >= 1)
-	_row(270, "Rules database", "LOADED" if stage_index >= 2 else "WAITING", stage_index >= 2)
-	_row(301, "Card catalog", "INDEXED" if stage_index >= 3 else "WAITING", stage_index >= 3)
-	_row(332, "Saved decks", "AVAILABLE" if stage_index >= 6 else "WAITING", stage_index >= 6)
-	_row(363, "Client link", "UNAVAILABLE" if failed else ("CONNECTED" if stage_index >= 5 else "CONNECTING"), stage_index >= 5 and not failed)
-	draw_line(Vector2(730, 185), Vector2(730, 376), DIM)
-	_text(Vector2(756, 209), "STARTUP MONITOR", 19)
-	_text(Vector2(756, 246), "SERVICES   %d / 6 READY" % stage_index, 17)
-	_text(Vector2(756, 277), "STATE      " + ("HALTED" if failed else ("READY" if phase == "verified" else "CHECKING")), 17, RED if failed else INK)
-	var seconds := int(elapsed)
-	_text(Vector2(756, 308), "ELAPSED    %02d:%02d" % [seconds / 60, seconds % 60], 17, DIM)
-	_text(Vector2(756, 339), "TRANSPORT  " + ("OFFLINE" if failed else ("ONLINE" if stage_index >= 5 else "STANDBY")), 17, DIM)
-	_text(Vector2(756, 370), "FORMAT     COMMANDER", 17, DIM)
-	_panel(Rect2(72, 420, 1136, 164), "SERVICE INITIALIZATION LOG")
-	for index in range(SERVICES.size()):
+	_text(Vector2(LEFT, 118), "FORGECHECK 1.0", 33)
+	_right_text(Vector2(RIGHT, 118), "COMMANDER SYSTEM", 33, DIM)
+	draw_line(_at(Vector2(LEFT, 142)), _at(Vector2(RIGHT, 142)), Console.EDGE, maxf(1.0, 3.0 * layout_scale))
+	var blink := int(elapsed * 2) % 2 == 0
+	# One line per service, as each one starts.
+	for index in range(mini(stage_index + 1, SERVICES.size())):
 		var done := index < stage_index
-		var current := index == stage_index
-		var state := "OK" if done else ("FAIL" if current and failed else (".." if current else "--"))
-		var color := RED if current and failed else (INK if done or current else DIM)
-		var y := 451.0 + index * 22.0
-		_text(Vector2(94, y), "%02d  %-28s" % [index + 1, SERVICES[index]], 17, color)
-		_text(Vector2(673, y), ". . . . . . . . . . . . . . .", 16, DIM)
-		_text(Vector2(1110, y), "[" + state + "]", 17, color)
-	_text(Vector2(74, 618), title.left(84) + (" _" if int(elapsed * 2) % 2 == 0 and phase == "connecting" else ""), 17, RED if failed else INK)
-	_text(Vector2(1122, 618), "%03d%%" % floori(progress.value * 100), 22, RED if failed else INK)
-	draw_rect(Rect2(72, 632, 1136, 44), RED if failed else DIM, false, 1)
-	if failed: _text(Vector2(91, 660), "INITIALIZATION HALTED - CHECK THE MESSAGE BELOW", 17, RED)
-	draw_multiline_string(font, Vector2(74, 704), detail, HORIZONTAL_ALIGNMENT_LEFT, 930, 14, -1, RED if failed else DIM)
-	draw_line(Vector2(48, 724), Vector2(1232, 724), DIM)
-	_text(Vector2(74, 740), "FORGE / " + ("CONNECTION REQUIRED" if failed else ("ALL SYSTEMS READY" if phase == "verified" else "PLEASE WAIT - STARTING SERVICES")), 12, DIM)
-	# Fine phosphor rows across the terminal, without a separate image panel.
-	for y in range(52, 730, 3):
-		draw_line(Vector2(48, y), Vector2(1232, y), Color(0.03, 0.0, 0.005, 0.13), 1)
+		var y := 210.0 + index * 62.0
+		var label: String = "> " + SERVICES[index]
+		_text(Vector2(LEFT, y), label, 33)
+		var x := LEFT + _width(label, 33) + 10
+		var room := int((RIGHT - 90 - x) / _width(".", 33))
+		_text(Vector2(x, y), ".".repeat(maxi(0, room if done else mini(room, int(stage_elapsed * 14)))), 33, DIM)
+		var state := "OK" if done else ("--" if failed else ("_" if blink else ""))
+		_right_text(Vector2(RIGHT, y), state, 33)
+	if not failed: _right_text(Vector2(RIGHT, 624), "%d%%" % floori(progress.value * 100), 44)
+	var shown := ("ERROR: " if failed else "") + title.left(34)
+	# A failure has the meter's room too, for its message.
+	var line := 560.0 if failed else 674.0
+	if failed: draw_rect(Rect2(_at(Vector2(LEFT - 10, line - 36)), Vector2(_width(shown, 33) + 20, 44) * layout_scale), INK)
+	_text(Vector2(LEFT, line), shown, 33, Console.ALERT if failed else INK)
+	if blink and not failed: draw_rect(Rect2(_at(Vector2(LEFT + _width(shown, 33) + 8, 648)), Vector2(18, 28) * layout_scale), INK)
+	var wrap := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+	draw_multiline_string(font, _at(Vector2(LEFT, line + 44)), detail, HORIZONTAL_ALIGNMENT_LEFT, (RIGHT - LEFT if failed else 520.0) * layout_scale, maxi(8, roundi(22 * layout_scale)), 4 if failed else 2, INK if failed else DIM, wrap)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if is_visible_in_tree() and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:

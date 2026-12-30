@@ -91,9 +91,9 @@ var online_table := false
 func _process(delta: float) -> void:
 	if is_instance_valid(computer) and is_instance_valid(computer.party_terminal):
 		var terminals_visible: bool = not busy and computer.phase == "idle" and view in ["menu", "commander"]
-		computer.party_terminal.visible = terminals_visible
+		# The side screens stay lit through launches and returns; only their menus close.
 		if is_instance_valid(bot_picker) and not terminals_visible: bot_picker.close()
-		computer.friends_terminal.visible = terminals_visible
+		if not terminals_visible: computer.close_home_menus()
 		computer.home_dialog_open = (is_instance_valid(confirm) and confirm.visible) or is_instance_valid(bot_picker)
 	if social != null and not social.me.is_empty():
 		var activity := "Menu"
@@ -378,25 +378,18 @@ func _build_home_terminals() -> void:
 	var terminal := preload("res://scripts/app/HomeTerminal.gd")
 	computer.party_terminal = terminal.new()
 	computer.friends_terminal = terminal.new()
-	for panel in [computer.party_terminal, computer.friends_terminal]:
-		panel.z_index = 105
-		panel.hide()
-		computer.add_child(panel)
-		panel.darkness = computer.darkness
-		panel.extent_changed.connect(computer.layout_home_terminals, CONNECT_DEFERRED)
-	computer.party_terminal.heading.text = "PARTY"
-	computer.friends_terminal.heading.text = "FRIENDS"
-	computer.friends_terminal.facing = -1.0
-	party_host_button = computer.party_terminal.button("Host", _home_host)
-	party_join_button = computer.party_terminal.button("Join", _home_join)
+	computer.friends_terminal.setup(true)
+	computer.mount_terminal(computer.party_terminal, "Party")
+	computer.mount_terminal(computer.friends_terminal, "Friends")
+	party_host_button = computer.cabinet_key("host", "Host", _home_host)
+	party_join_button = computer.cabinet_key("join", "Join", _home_join)
 	computer.party_terminal.configure_join(preload("res://scripts/app/MatchPreferences.gd").last_server())
 	computer.party_terminal.join_submitted.connect(_submit_home_join)
 	computer.party_terminal.seat_pressed.connect(_seat_pressed)
 	computer.party_terminal.seat_menu.connect(_open_bot_decks)
 	computer.friends_terminal.friend_action.connect(_party_action)
-	home_friends_button = computer.friends_terminal.button("Manage", _open_home_friends)
+	home_friends_button = computer.cabinet_key("manage", "Manage friends", _open_home_friends)
 	computer.friends_terminal.friends_open_changed.connect(_update_home_terminals)
-	computer.layout_home_terminals()
 	_update_home_terminals()
 
 func _update_home_terminals() -> void:
@@ -405,7 +398,7 @@ func _update_home_terminals() -> void:
 	var humans := seats.filter(func(seat): return seat.kind in ["host", "player"] and not seat.get("solo", false))
 	var ready := humans.filter(func(seat): return seat.ready).size()
 	var all_ready := not humans.is_empty() and ready == humans.size()
-	if all_ready and not home_party_ready and computer.party_terminal.is_visible_in_tree():
+	if all_ready and not home_party_ready and computer.is_visible_in_tree():
 		computer.world.pulse_ready_led()
 	home_party_ready = all_ready
 	var party_message := "Solo  ·  %d bot%s" % [match_preferences.bots.size(), "" if match_preferences.bots.size() == 1 else "s"]
@@ -420,10 +413,10 @@ func _update_home_terminals() -> void:
 	if not net.error.is_empty(): party_message = net.error
 	computer.party_terminal.present(seats, party_message)
 	computer.party_count = seats.filter(func(seat): return seat.kind != "open").size()
-	party_host_button.visible = net.is_idle() or net.is_hosting()
+	computer.set_key_dormant("host", not (net.is_idle() or net.is_hosting()))
 	party_host_button.text = "Stop hosting" if net.is_hosting() else "Host"
 	party_join_button.text = "Leave" if not net.is_idle() else "Join"
-	party_join_button.visible = not net.is_hosting()
+	computer.set_key_dormant("join", net.is_hosting())
 	party_host_button.disabled = not online or is_instance_valid(game) or parked
 	party_join_button.disabled = party_host_button.disabled
 	computer.party_terminal.set_join_available(not party_join_button.disabled and net.is_idle())
@@ -480,6 +473,10 @@ func _bot_deck_name(bot: Dictionary) -> String:
 	return "Precon" if mode == "precon" else ("Generated deck" if mode == "commander" else "Missing deck")
 
 func _seat_pressed(entry: Dictionary) -> void:
+	# Your own seat holds your name, picture and the rest of the settings.
+	if entry.get("you", false):
+		computer.settings_requested.emit()
+		return
 	if busy or not _may_edit_bots() or is_instance_valid(bot_picker): return
 	var bots: Array = match_preferences.bots
 	if entry.get("act", "") == "add":
@@ -512,9 +509,8 @@ func _open_bot_decks(entry: Dictionary, portrait: Rect2) -> void:
 	bot_picker.decks = decks
 	bot_picker.catalog = bot_deck_catalog
 	bot_picker.unit = computer.ui_scale
-	var origin: Vector2 = computer.global_position
-	bot_picker.seat = Rect2(portrait.position - origin, portrait.size)
-	bot_picker.unit_rect = Rect2(computer.party_terminal.global_position - origin, computer.party_terminal.size)
+	bot_picker.seat = computer.on_window("Party", portrait)
+	bot_picker.unit_rect = computer.on_window("Party", Rect2(Vector2.ZERO, computer.party_terminal.SCREEN))
 	bot_picker.z_index = 120
 	bot_picker.size = computer.size
 	bot_picker.chosen.connect(func(mode, id):
@@ -688,6 +684,8 @@ func open_editor() -> void:
 	# Move the existing room on the very first click frame. Cold editor setup
 	# and card loading happen after the movement, never before it.
 	if editor != null: editor.show()
+	# Another deck than last time: its cards fade in once they are there.
+	computer.editor_fade = 1.0 if editor != null and editor.draft.get("id", "") == selected_id else 0.0
 	await computer.set_editor_mode(true)
 	var setup_start := Time.get_ticks_usec()
 	if editor == null:
@@ -713,9 +711,11 @@ func open_editor() -> void:
 		computer.editor_surface = editor
 	else:
 		if editor.online: editor._request("list")
-	if editor.dirty: editor._render_decks()
-	elif not editor.draft.is_empty() and editor.draft.get("id", "") != selected_id: editor.select_deck(selected_id)
+	# The deck chosen at home is the one to edit; an unsaved draft of another asks first.
+	if not editor.draft.is_empty() and editor.draft.get("id", "") not in ["", selected_id]: editor.select_deck(selected_id)
+	elif editor.dirty: editor._render_decks()
 	computer._layout()
+	if computer.editor_fade < 1.0: create_tween().tween_property(computer, "editor_fade", 1.0, 0.30).set_delay(0.05)
 	last_editor_setup_ms = (Time.get_ticks_usec()-setup_start)/1000.0
 	busy = false
 
@@ -730,7 +730,7 @@ func open_match_settings() -> void:
 	busy = true
 	view = "settings_transition"
 	computer.phase = "settings_press"
-	computer.shelf.enabled = false
+	computer.set_decks_enabled(false)
 	settings_surface = ScaledSurface.new()
 	settings_surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	content.add_child(settings_surface)
@@ -869,7 +869,7 @@ func _begin_remote_match(url: String, token: String) -> void:
 	remote_game = true
 	remote_token = token
 	busy = true
-	computer.shelf.enabled = false
+	computer.set_decks_enabled(false)
 	match_deck = selected_deck.duplicate(true) if selected_deck.get("id", "") == net.deck_id else (seated[0].duplicate(true) if not seated.is_empty() else selected_deck.duplicate(true))
 	status_message = ""
 	launch_key = Crypto.new().generate_random_bytes(16).hex_encode()
@@ -915,7 +915,7 @@ func _launch_game(press_key := true, resume_disk := "") -> void:
 		social.send("uninvite")
 	busy = true
 	computer.phase = "play_press"
-	computer.shelf.enabled = false
+	computer.set_decks_enabled(false)
 	if press_key: await computer.world.click_play()
 	match_deck = selected_deck.duplicate(true)
 	status_message = ""
@@ -1160,7 +1160,7 @@ func request_return_to_menu() -> void:
 	if busy or game == null or (is_instance_valid(confirm) and confirm.visible): return
 	confirm = preload("res://scripts/app/GameConfirm.gd").new()
 	confirm.title = "Return to main menu?"
-	confirm.dialog_text = "Your Commander game will stay running. Use its session disk to resume when you are ready."
+	confirm.dialog_text = "Your Commander game will stay running. Resume it from the main menu when you are ready."
 	confirm.ok_button_text = "Main menu"
 	confirm.cancel_button_text = "Keep playing"
 	confirm.confirmed.connect(func(): confirm.hide(); confirm.queue_free(); request_leave_game())
@@ -1381,11 +1381,10 @@ func _end_confirmed_session() -> void:
 	parked = game != null
 	view = "menu"
 	show_menu()
-	if not end_cleanup_done: status_message = "Engine cleanup pending. The session disk has been erased."
+	if not end_cleanup_done: status_message = "Engine cleanup pending. The session has been erased."
 	_update_status()
 
 func _update_status() -> void:
-	if is_instance_valid(computer): computer.set_forge_connected(online)
 	if view == "loading": return
 	if start_button != null:
 		start_button.disabled = busy or game != null or parked or not online or not selected_deck.get("legal", false) or ((net.is_joined() or net.is_hosting()) and (net.is_ready() or net.deck_request >= 0))
@@ -1394,7 +1393,7 @@ func _update_status() -> void:
 		if net.is_joined() or net.is_hosting(): start_button.tooltip_text = "Ready - waiting for the other players" if net.is_ready() else "Press PLAY to ready up"
 		computer.world.set_play_enabled(not start_button.disabled)
 		if ending_session and end_visual_done: start_button.tooltip_text = "Waiting for the previous engine to stop"
-		elif parked: start_button.tooltip_text = "Resume or end the live game using its session disk first"
+		elif parked: start_button.tooltip_text = "Resume or end the paused game first"
 	if computer != null:
 		var lobby := ""
 		var party: Array = []
@@ -1407,7 +1406,7 @@ func _update_status() -> void:
 	if status_label != null:
 		status_label.text = "Starting your Commander game…" if busy else (status_message if not status_message.is_empty() else ("Ready" if online else "Connecting to Forge…"))
 		if ending_session and end_visual_done: status_label.text = "ENGINE CLEANUP PENDING"
-		elif parked and not busy: status_label.text = "LIVE GAME SET ASIDE - SELECT SESSION DISK"
+		elif parked and not busy: status_label.text = "LIVE GAME SET ASIDE - RESUME OR END IT FIRST"
 		elif (net.is_joined() or net.is_hosting()) and not busy: status_label.text = "READY - WAITING FOR ALL PLAYERS" if net.is_ready() else "ONLINE LOBBY - PRESS PLAY TO READY UP"
 
 func _show_confirmation() -> void:

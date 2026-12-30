@@ -53,12 +53,13 @@ func run(table: Control) -> void:
 	var in_flight: float = shelf.cursor
 	var refreshed: Array = ui.decks.duplicate(true)
 	refreshed[0].cover["coldLoadDetails"] = true
-	var built: Array = shelf.tiles.filter(func(tile): return tile.face_view != null)
-	if not check(built.size() < 40 and shelf.tiles.size() > 150, "Only on-screen floppies build face viewports: %d of %d" % [built.size(), shelf.tiles.size()]): return
-	for tile in built: tile.face_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var built: Array = shelf.tiles.filter(func(tile): return tile.face_ready)
+	if not check(built.size() < 40 and shelf.tiles.size() > 150, "Only on-screen decks request their artwork: %d of %d" % [built.size(), shelf.tiles.size()]): return
+	var repaints := [0]
+	for tile in built: tile.repainted.connect(func(): repaints[0] += 1)
 	shelf.set_decks(refreshed, ui.draft.id)
 	if not check(is_equal_approx(shelf.cursor, in_flight) and not is_equal_approx(shelf.cursor, shelf.target), "Cold cover metadata must preserve the in-flight carousel animation instead of snapping to the selected disk"): return
-	if not check(built.all(func(tile): return tile.face_view.render_target_update_mode == SubViewport.UPDATE_DISABLED), "Metadata refreshes must not repaint unchanged floppy faces"): return
+	if not check(repaints[0] == 0, "Metadata refreshes must not repaint unchanged covers"): return
 	ui._render_decks()
 	var original_tiles: Array = ui.card_grid.get_children()
 	ui.select_deck(ui.decks[2].id)

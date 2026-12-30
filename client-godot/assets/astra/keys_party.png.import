@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dafbd640jiw1g"
-path="res://.godot/imported/floppy_light.png-28cadcc0bef518c2069a91f58a2dbee7.ctex"
+uid="uid://bfvrgfdaqdww4"
+path="res://.godot/imported/keys_party.png-47ad94fe3f41c78ac462ef595d191e66.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/astra/floppy_light.png"
-dest_files=["res://.godot/imported/floppy_light.png-28cadcc0bef518c2069a91f58a2dbee7.ctex"]
+source_file="res://assets/astra/keys_party.png"
+dest_files=["res://.godot/imported/keys_party.png-47ad94fe3f41c78ac462ef595d191e66.ctex"]
 
 [params]
 
