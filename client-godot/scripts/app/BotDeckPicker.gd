@@ -118,7 +118,7 @@ class DeckList extends Control:
 			var left := 12 * unit - (1.0 - shown) * 22 * unit
 			var fade := shown * (1.0 if row.legal else 0.4)
 			if flash >= 0.0 and index == cursor: draw_rect(Rect2(0, top, width, step() - 4 * unit), Color(T.ACCENT, 0.5 * maxf(0.0, 1.0 - flash / 0.2)))
-			_disk(Rect2(left, top + 7 * unit, 26 * unit, 26 * unit), row, fade)
+			_cover(Rect2(left, top + 7 * unit, 26 * unit, 26 * unit), row, fade)
 			var using: bool = row.mode == current.get("mode", "") and row.id == current.get("id", "")
 			var from := left + 38 * unit
 			var room := width - from - (54 * unit if using else 8 * unit)
@@ -138,17 +138,15 @@ class DeckList extends Control:
 			shown = shown.trim_suffix("…").left(-1) + "…"
 		draw_string(font, at, shown, HORIZONTAL_ALIGNMENT_LEFT, -1, points_scaled, color)
 
-	func _disk(rect: Rect2, row: Dictionary, fade: float) -> void:
-		var shell := Color(SHELLS[absi(str(row.name).hash()) % SHELLS.size()])
+	## A small deck cover: a frame in the deck's color around its initial.
+	func _cover(rect: Rect2, row: Dictionary, fade: float) -> void:
+		var tint := Color(SHELLS[absi(str(row.name).hash()) % SHELLS.size()])
 		var u := rect.size.x / 26.0
-		draw_rect(rect, Color(shell, fade))
-		draw_rect(Rect2(rect.position + Vector2(7, 0) * u, Vector2(12, 8) * u), Color(Color("b9c4c4"), fade))
-		draw_rect(Rect2(rect.position + Vector2(14, 1.5) * u, Vector2(3, 5) * u), Color(shell.darkened(0.5), fade))
-		draw_rect(Rect2(rect.position + Vector2(4, 13) * u, Vector2(18, 13) * u), Color(Color("dfe8e2"), fade))
-		if str(row.id).is_empty() and row.mode != "saved":
-			draw_string(T.font(), rect.position + Vector2(4, 24) * u, "?", HORIZONTAL_ALIGNMENT_CENTER, 18 * u, roundi(12 * u), Color(shell.darkened(0.4), fade))
-		else:
-			for line in [16.5, 20.5]: draw_line(rect.position + Vector2(6, line) * u, rect.position + Vector2(20, line) * u, Color(shell, fade * 0.8), u)
+		draw_rect(rect, Color(tint.darkened(0.72), fade))
+		draw_rect(rect.grow(-u * 0.75), Color(tint, fade), false, u * 1.5)
+		var letter := "?" if str(row.mode).begins_with("random") else str(row.name).left(1).to_upper()
+		draw_string(T.font(), rect.position + Vector2(0, 18.5) * u, letter, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, roundi(15 * u), Color(tint.lightened(0.45), fade))
+
 
 var bot: Dictionary
 var decks: Array = []
@@ -299,7 +297,7 @@ func _fill() -> void:
 	var rows: Array = []
 	if tab == "mine":
 		rows = [{"mode": "randomSaved", "id": "", "name": "Random", "detail": "One of your decks, picked each game", "legal": true},
-			{"mode": "saved", "id": "", "name": "Same deck as you", "detail": "Copies the disk you selected", "legal": true}]
+			{"mode": "saved", "id": "", "name": "Same deck as you", "detail": "Copies the deck you selected", "legal": true}]
 		for deck in decks:
 			if deck.get("source", "custom") != "precon": rows.append(_entry(deck, "saved"))
 	elif catalog.has(tab):

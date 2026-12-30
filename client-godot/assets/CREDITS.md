@@ -1,5 +1,9 @@
 # Asset credits
 
+## Astra computer
+
+The pictures and `screens.glb` in `astra/` are renders and parts of the project's own console model (`Inset/Terminal-76-Inset.blend`), made with `tools/render-computer.py` and `tools/pack-computer.py`. `fonts/terminal.ttf` is the project's own pixel lettering, made with `tools/make-terminal-font.py`.
+
 ## Mana icons
 
 `fonts/mana/mana.ttf` is the unmodified Mana v1.18.0 icon font by Andrew Gioia, downloaded from [the author's repository](https://github.com/andrewgioia/mana), used for W/U/B/R/G/C in the local mana pool. Glyph mappings and circle colors follow [Mana's icon documentation](https://mana.andrewgioia.com/icons.html) and stylesheet. The font is licensed under SIL Open Font License 1.1; `fonts/mana/OFL.txt` includes the license, and `README.upstream.md` preserves the author's attribution/license statement. Magic mana symbols belong to Wizards of the Coast. The font is bundled locally with no runtime network dependency.

@@ -1,5 +1,7 @@
 # Molded floppy recess and insertion alignment
 
+> **Superseded:** this describes the earlier procedural computer. Home now uses the baked Astra computer; see [computer menu](computer-menu.md).
+
 The drive is one continuous horizontal slot. The former right-hand eject cap, pocket and excess slot length are removed. The fitted slot is centered between the SETTINGS well's right edge and the flat fascia's right edge. Its feed axis, backing, flap and hinge translate together, retaining equal small disk clearance, width, height and depth. The screen, camera and PLAY/SETTINGS wells are unchanged. The activity dot is aligned vertically with the slot in its right-hand margin.
 
 Originally four inset contours formed one long, shallow sloped recess. At the home camera angle the upper slope was nearly edge-on while the lower slope looked broad. The right pocket contained a small dark eject bar and catch, backed by a flat black box. PLAY/SETTINGS instead used rounded contours, a short chamfer, dark vertical walls, a contact-gradient seam and separate molded caps.

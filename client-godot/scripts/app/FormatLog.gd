@@ -35,11 +35,10 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	text_bounds.clear()
 	draw_set_transform(Vector2.ZERO, 0, size / DESIGN_SIZE)
-	draw_rect(Rect2(Vector2.ZERO, DESIGN_SIZE), Console.DARK)
 	_draw_header()
 	for index in range(mini(done_count + 1, rows.size())):
 		_draw_row(index, 180 + index * 80)
-	Meter.paint(self, Rect2(64, 574, 754, 16), value)
-	_text("%3d%%" % mini(100 if complete else 99, floori(value * 100)), Vector2(854, 591), 32, 106)
-	_text("> SESSION ERASED." if complete and value >= 1 else "FORMATTING A: / PLEASE WAIT", Vector2(64, 660), 32, 864)
+	Meter.paint(self, Rect2(64, 578, 550, 16), value)
+	_text("%3d%%" % mini(100 if complete else 99, floori(value * 100)), Vector2(632, 596), 30, 72)
+	_text("> SESSION ERASED." if complete and value >= 1 else "FORMATTING A: / PLEASE WAIT", Vector2(64, 656), 28, 640)
 	draw_set_transform(Vector2.ZERO)

@@ -64,9 +64,8 @@ func run() -> void:
 	var a := make_session(path)
 	var b := make_session(path + "-b")
 	var terminal := Terminal.new()
-	terminal.size = Vector2(320, 450)
+	terminal.setup(true)
 	root.add_child(terminal)
-	terminal.extent_changed.connect(func(): terminal.size_friends_extension(450))
 	terminal.open_friends(a, {"avatar": 0})
 	var panel = terminal.friends_panel
 	panel._toggle()

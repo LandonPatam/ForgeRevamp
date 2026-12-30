@@ -1,150 +1,110 @@
 extends Control
-## A sideways floppy. The same rendered face is used during physical insertion.
-const P = preload("res://scripts/ui/Palette.gd")
+## A deck's cover in the carousel: its commander's card in a thin frame of the
+## deck's own color. Loop copies paint from the same source (CarouselCopy).
 const Appearance = preload("res://scripts/app/DeckAppearance.gd")
+## The whole card inside its frame.
+const COVER := Vector2(242, 331)
+const ROUND := 20.0
+signal repainted
 var deck: Dictionary = {}
 var images: Node
-var cover: TextureRect
 var selected := false
-var cover_hidden := false
-var face_view: SubViewport
-var face_material: ShaderMaterial
 var shell_color := Color("c9a34e")
-var night_material: ShaderMaterial
-var night_amount := 0.0
-var night_center := -1.0
-## Carousel disks build their 512px face viewport (and request cover artwork)
-## only once they, or a loop copy of them, first become visible. With Forge's
-## precons listed, most disks start off-screen.
-var lazy_face := false
-# Stable deck identity chooses a retro plastic color, independent of its artwork.
-const COLORS := Appearance.COLORS
+var artwork: Texture2D
+## Covers request their artwork only once they, or a copy of them, first show:
+## with Forge's precons listed, most of the carousel starts off-screen.
+var face_ready := false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	shell_color = Appearance.color_for(deck)
-	cover = TextureRect.new()
-	cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cover.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	cover.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	add_child(cover)
-	night_material = ShaderMaterial.new()
-	night_material.shader = preload("res://scripts/app/DiskNightLighting.gdshader")
-	if images != null: # Save Disk labels have no artwork provider.
+	pivot_offset = size * 0.5
+	resized.connect(func(): pivot_offset = size * 0.5; _repaint())
+	if images != null:
 		images.available.connect(func(key):
 			var current: Dictionary = deck.get("cover", {})
-			if face_view != null and key == current.get("key", ""): _set_artwork(images.request_texture(current)))
-	resized.connect(_layout)
-	_layout()
-	if not lazy_face: ensure_face()
-	else:
-		visibility_changed.connect(_ensure_visible_face)
-		# The carousel places (and hides) new disks in the same frame they are added.
-		_ensure_visible_face.call_deferred()
+			if face_ready and key == current.get("key", ""): _set_artwork(images.request_texture(current)))
+	visibility_changed.connect(_ensure_visible_face)
+	# The carousel places (and hides) new covers in the same frame they are added.
+	_ensure_visible_face.call_deferred()
 
 func _ensure_visible_face() -> void:
 	if visible: ensure_face()
 
 func ensure_face() -> void:
-	if face_view != null: return
-	face_view = SubViewport.new()
-	face_view.size = Vector2i(512, 512)
-	face_view.disable_3d = true
-	face_view.transparent_bg = true
-	face_view.gui_disable_input = true
-	face_view.render_target_update_mode = SubViewport.UPDATE_ONCE
-	add_child(face_view)
-	face_material = ShaderMaterial.new()
-	face_material.shader = preload("res://scripts/app/FloppyDisk.gdshader")
-	face_material.set_shader_parameter("shell_color", shell_color)
-	var face := ColorRect.new()
-	face.size = Vector2(512, 512)
-	face.material = face_material
-	face_view.add_child(face)
-	move_child(face_view, 0)
-	cover.texture = face_view.get_texture()
+	if face_ready: return
+	face_ready = true
 	var data: Dictionary = deck.get("cover", {})
-	if not data.is_empty(): _set_artwork(images.request_texture(data))
-	if deck.get("create", false):
-		var plus := Label.new()
-		plus.text = "+"
-		plus.position = Vector2(205, 70)
-		plus.size = Vector2(260, 370)
-		plus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		plus.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		plus.add_theme_font_size_override("font_size", 160)
-		plus.add_theme_color_override("font_color", Color("355961"))
-		face_view.add_child(plus)
+	if images != null and not data.is_empty(): _set_artwork(images.request_texture(data))
 
 func update_deck(value: Dictionary) -> void:
 	var previous: Dictionary = deck.get("cover", {})
 	deck = value
 	refresh_color()
-	if face_view == null:
-		queue_redraw()
-		return
 	var current: Dictionary = deck.get("cover", {})
-	if current.get("key", "") != previous.get("key", "") or current.get("imageKey", "") != previous.get("imageKey", ""):
-		face_material.set_shader_parameter("has_artwork", false)
-		face_view.render_target_update_mode = SubViewport.UPDATE_ONCE
-		if not current.is_empty(): _set_artwork(images.request_texture(current))
-	queue_redraw()
+	if not face_ready or (current.get("key", "") == previous.get("key", "") and current.get("imageKey", "") == previous.get("imageKey", "")): return
+	_set_artwork(images.request_texture(current) if images != null and not current.is_empty() else null)
 
 func refresh_color() -> void:
 	var next_color: Color = Appearance.color_for(deck)
 	if shell_color == next_color: return
 	shell_color = next_color
-	if face_material != null:
-		face_material.set_shader_parameter("shell_color", shell_color)
-		face_view.render_target_update_mode = SubViewport.UPDATE_ONCE
-	queue_redraw()
-
-func _layout() -> void:
-	if cover == null: return
-	pivot_offset = size * 0.5
-	cover.position = Vector2.ZERO
-	cover.size = size
-	queue_redraw()
+	_repaint()
 
 func _set_artwork(texture: Texture2D) -> void:
-	face_material.set_shader_parameter("has_artwork", texture != null)
-	if texture != null:
-		face_material.set_shader_parameter("artwork", texture)
-	face_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if artwork == texture: return
+	artwork = texture
+	_repaint()
 
-func _draw() -> void:
-	if cover_hidden: return
-	var shadow := P.box(shell_color.darkened(0.25), shell_color.darkened(0.4), 6, 0)
-	if night_amount > 0.0:
-		shadow.bg_color = shadow.bg_color.darkened(night_amount * 0.55)
-		shadow.border_color = shadow.border_color.darkened(night_amount * 0.55)
-	shadow.shadow_color = Color(0.12, 0.16, 0.20, 0.24)
-	shadow.shadow_size = 22 if selected else 12
-	shadow.shadow_offset = Vector2(2, 20 if selected else 9)
-	draw_style_box(shadow, Rect2(Vector2(3, 5), size - Vector2(5, 5)))
+func _repaint() -> void:
+	queue_redraw()
+	repainted.emit()
 
 func set_selected(value: bool) -> void:
 	if selected == value: return
 	selected = value
-	queue_redraw()
+	_repaint()
 
-func set_night_lighting(amount: float, center_strength: float) -> void:
-	var changed := night_amount != amount
-	if changed:
-		night_amount = amount
-		queue_redraw() # Cheap 2D contact shadow; never repaint face_view.
-	if night_material == null: return
-	if changed: night_material.set_shader_parameter("night_amount", amount)
-	if not is_equal_approx(night_center, center_strength):
-		night_center = center_strength
-		night_material.set_shader_parameter("center_strength", center_strength)
-	var presentation: Material = night_material if amount > 0.0 else null
-	if cover.material != presentation: cover.material = presentation
+func _draw() -> void: paint(self)
 
-func cover_rect() -> Rect2:
-	return cover.get_global_rect()
+func paint(item: Control) -> void:
+	var line := shell_color.lerp(Color.WHITE, 0.25 if selected else 0.0)
+	var whole := Rect2(Vector2.ZERO, item.size)
+	item.draw_style_box(_plate(Color("0a1216"), ROUND), whole)
+	var inner := whole.grow(-8.0)
+	if deck.get("create", false):
+		var arm := item.size.y * 0.16
+		for way in [Vector2.RIGHT, Vector2.DOWN]: item.draw_line(whole.get_center() - way * arm, whole.get_center() + way * arm, line, 7.0)
+	elif artwork != null:
+		var extent := artwork.get_size()
+		var shown := extent * minf(inner.size.x / extent.x, inner.size.y / extent.y)
+		_draw_rounded(item, artwork, Rect2(whole.get_center() - shown * 0.5, shown), ROUND - 7.0)
+	else:
+		item.draw_style_box(_plate(shell_color.darkened(0.72), ROUND - 7.0), inner)
+		var font := item.get_theme_default_font()
+		var letter := str(deck.get("name", "")).left(1).to_upper()
+		item.draw_string(font, Vector2(inner.position.x, whole.get_center().y + 34), letter, HORIZONTAL_ALIGNMENT_CENTER, inner.size.x, 96, shell_color.darkened(0.25))
+	var frame := _plate(line, ROUND)
+	frame.draw_center = false
+	frame.border_color = line
+	frame.set_border_width_all(3)
+	item.draw_style_box(frame, whole)
 
-func hide_cover(value: bool) -> void:
-	cover_hidden = value
-	cover.visible = not value
-	queue_redraw()
+func _plate(color: Color, radius: float) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = color
+	box.set_corner_radius_all(int(radius))
+	box.corner_detail = 10
+	return box
+
+func _draw_rounded(item: Control, texture: Texture2D, area: Rect2, radius: float) -> void:
+	var points := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	var inside := area.grow(-radius)
+	var corners := [inside.end, Vector2(inside.position.x, inside.end.y), inside.position, Vector2(inside.end.x, inside.position.y)]
+	for corner in 4:
+		for step in 9:
+			var point: Vector2 = corners[corner] + Vector2.from_angle((corner + step / 8.0) * PI * 0.5) * radius
+			points.append(point)
+			uvs.append((point - area.position) / area.size)
+	item.draw_polygon(points, PackedColorArray([Color.WHITE]), uvs, texture)
