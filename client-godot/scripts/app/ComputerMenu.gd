@@ -17,6 +17,7 @@ signal deck_filter_changed
 const P = preload("res://scripts/ui/Palette.gd")
 const World = preload("res://scripts/app/ComputerWorld.gd")
 const Carousel = preload("res://scripts/app/DeckCarousel.gd")
+const COMPUTER_SCALE := 0.88
 const DISPLAY_SIZE := Vector2i(768, 768)
 ## Full light/dark room fade; a reversal mid-fade takes only the remaining share.
 const LIGHTING_SECONDS := 0.35
@@ -610,7 +611,9 @@ func computer_rect() -> Rect2:
 	if width > widest:
 		width = widest
 		height = width / World.DEVICE.size.aspect()
-	return Rect2((size.x - width) * 0.5, top, width, height)
+	# A little smaller than the room allows, with its base still on the same spot.
+	var fitted := Vector2(width, height) * COMPUTER_SCALE
+	return Rect2(Vector2((size.x - fitted.x) * 0.5, top + height - fitted.y), fitted)
 
 func _home_view() -> Rect2:
 	var computer := computer_rect()
