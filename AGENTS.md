@@ -33,7 +33,7 @@ Paths below are relative to `client-godot/scripts/` unless stated otherwise.
 - `app/ComputerWorld.gd` — the Astra computer: one baked cabinet photograph (`assets/astra/cabinet.png`, `AstraCabinet.gdshader`) plus live glass, three knobs (hidden behind the photographed ones for now) and travelling floppy (`AstraGlass/Dial/Disk.gdshader`), registered through one fixed camera whose lens alone pans and zooms (`view`). See `docs/computer-menu.md`.
 - `app/DeckConsole.gd` — read-only disk/commander/statistics/legal-status dashboard inside the curved screen safe area.
 - `app/DeckCarousel.gd` — fractional carousel motion, looping home/finite editor, selection and transition copies.
-- `app/DeckCartridge.gd`, `CarouselCopy.gd`, `FloppyDisk.gdshader` — cached floppy faces, artwork labels and shared-texture copies.
+- `app/DeckCartridge.gd`, `CarouselCopy.gd`, `FloppyDisk.gdshader` — cached floppy faces, artwork labels and shared-texture copies. The face is a Blender bake of the Astra disk (`assets/astra/floppy_base.png` + `floppy_light.png`, from `tools/render-floppy.py`) recolored per deck.
 - `app/DeckAppearance.gd`, `CardColorSampler.gd` — persistent shell colors and source-artwork eyedropper.
 - `app/LightSwitch.gd`, `MenuFrame.gd` — rocker/frame drawing; the editor's room state/tween belongs to ComputerMenu.
 - `app/DiskNightLighting.gdshader`, `AstraDisk.gdshader` — presentation-only carousel shading and the inserted floppy, clipped inside the drive slot.

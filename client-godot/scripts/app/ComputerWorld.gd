@@ -460,9 +460,8 @@ func change_channel(texture: Texture2D, delay: float = 0.0) -> void:
 func _floppy_body() -> ArrayMesh:
 	# Closed thin shell with the same clipped upper-left corner as the face.
 	var outline := PackedVector2Array([
-		Vector2(-0.493, 0.408), Vector2(-0.408, 0.493), Vector2(0.47, 0.493),
-		Vector2(0.493, 0.47), Vector2(0.493, -0.47), Vector2(0.47, -0.493),
-		Vector2(-0.47, -0.493), Vector2(-0.493, -0.47)])
+		Vector2(-0.494, 0.397), Vector2(-0.420, 0.472), Vector2(0.494, 0.472),
+		Vector2(0.494, -0.472), Vector2(-0.494, -0.472)])
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	tool.set_smooth_group(-1)

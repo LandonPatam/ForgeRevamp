@@ -1,6 +1,5 @@
 extends Control
 ## A repeated carousel slot shares its source's rendered face, not a new viewport.
-const P = preload("res://scripts/ui/Palette.gd")
 var source: Control
 var deck_index := 0
 var cycle := 0
@@ -35,9 +34,5 @@ func set_night_lighting(amount: float, center_strength: float) -> void:
 
 func _draw() -> void:
 	if not is_instance_valid(source): return
-	var shadow := P.box(source.shell_color.darkened(0.25), source.shell_color.darkened(0.4), 6, 0)
-	shadow.shadow_color = Color(0.12, 0.16, 0.20, 0.24)
-	shadow.shadow_size = 22 if source.selected else 12
-	shadow.shadow_offset = Vector2(2, 20 if source.selected else 9)
-	draw_style_box(shadow, Rect2(Vector2(3, 5), size - Vector2(5, 5)))
+	source.paint_shadow(self, source.selected)
 	if source.cover.texture != null: draw_texture_rect(source.cover.texture, Rect2(Vector2.ZERO, size), false)

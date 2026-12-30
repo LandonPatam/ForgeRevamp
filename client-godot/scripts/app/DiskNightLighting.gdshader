@@ -12,7 +12,7 @@ void fragment() {
         float near_center = clamp(center_strength, 0.0, 1.0);
         float brightness = mix(0.52, 0.90, near_center);
         float spill = exp(-UV.y * 3.8) * mix(0.045, 0.16, near_center);
-        float top_rim = exp(-pow((UV.y - 0.013) / 0.009, 2.0));
+        float top_rim = exp(-pow((UV.y - 0.032) / 0.009, 2.0));
         vec3 night = face.rgb * brightness;
         night += face.rgb * vec3(0.80, 0.20, 0.28) * spill;
         night += vec3(0.24, 0.12, 0.15) * top_rim * mix(0.22, 0.50, near_center);

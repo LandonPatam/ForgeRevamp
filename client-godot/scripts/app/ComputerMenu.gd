@@ -611,9 +611,9 @@ func computer_rect() -> Rect2:
 	if width > widest:
 		width = widest
 		height = width / World.DEVICE.size.aspect()
-	# A little smaller than the room allows, with its base still on the same spot.
+	# A little smaller than the room allows, and close under the header.
 	var fitted := Vector2(width, height) * COMPUTER_SCALE
-	return Rect2(Vector2((size.x - fitted.x) * 0.5, top + height - fitted.y), fitted)
+	return Rect2(Vector2((size.x - fitted.x) * 0.5, top + 8.0 * ui_scale), fitted)
 
 func _home_view() -> Rect2:
 	var computer := computer_rect()

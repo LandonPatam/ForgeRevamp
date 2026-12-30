@@ -56,6 +56,8 @@ func ensure_face() -> void:
 	add_child(face_view)
 	face_material = ShaderMaterial.new()
 	face_material.shader = preload("res://scripts/app/FloppyDisk.gdshader")
+	face_material.set_shader_parameter("base", preload("res://assets/astra/floppy_base.png"))
+	face_material.set_shader_parameter("light", preload("res://assets/astra/floppy_light.png"))
 	face_material.set_shader_parameter("shell_color", shell_color)
 	var face := ColorRect.new()
 	face.size = Vector2(512, 512)
@@ -114,14 +116,15 @@ func _set_artwork(texture: Texture2D) -> void:
 
 func _draw() -> void:
 	if cover_hidden: return
-	var shadow := P.box(shell_color.darkened(0.25), shell_color.darkened(0.4), 6, 0)
-	if night_amount > 0.0:
-		shadow.bg_color = shadow.bg_color.darkened(night_amount * 0.55)
-		shadow.border_color = shadow.border_color.darkened(night_amount * 0.55)
-	shadow.shadow_color = Color(0.12, 0.16, 0.20, 0.24)
-	shadow.shadow_size = 22 if selected else 12
-	shadow.shadow_offset = Vector2(2, 20 if selected else 9)
-	draw_style_box(shadow, Rect2(Vector2(3, 5), size - Vector2(5, 5)))
+	paint_shadow(self, selected)
+
+## Contact shadow behind a face; its body stays inside the disk's own outline.
+static func paint_shadow(item: Control, raised: bool) -> void:
+	var shadow := P.box(Color(0.03, 0.03, 0.04), Color.TRANSPARENT, 6, 0)
+	shadow.shadow_color = Color(0.05, 0.05, 0.07, 0.30)
+	shadow.shadow_size = 22 if raised else 12
+	shadow.shadow_offset = Vector2(2, 20 if raised else 9)
+	item.draw_style_box(shadow, Rect2(item.size * Vector2(0.06, 0.13), item.size * Vector2(0.88, 0.80)))
 
 func set_selected(value: bool) -> void:
 	if selected == value: return
