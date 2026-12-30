@@ -50,7 +50,7 @@ func _motion_checks() -> void:
 	var world: Node3D = computer.world
 	assert(world.SLOT_WIDTH - world.DISK_SIZE > 0.04 and world.SLOT_WIDTH - world.DISK_SIZE < 0.08, "The disk has small clearance in its slot")
 	# Live parts must sit where the photograph shows them (photograph pixels).
-	for expected in [[world.PLAY_DIAL, Vector2(1831.96, 489.825)], [world.DECK_DIAL, Vector2(1715.53, 485.95)], [world.BRIGHT_DIAL, Vector2(1804.02, 225.15)]]:
+	for expected in [[world.DECK_DIAL, Vector2(1664.89, 465.175)], [world.BRIGHT_DIAL, Vector2(1767.125, 184.21)]]:
 		assert(world.photo_point(world.dials[expected[0]].position + Vector3(0, 0, 0.14)).distance_to(expected[1]) < 2.0, "Knobs stay registered with the baked cabinet")
 	var deck := {"id": "drive-fixture", "name": "Drive alignment", "cover": {}, "sections": {}}
 	computer.set_decks([deck], "drive-fixture")

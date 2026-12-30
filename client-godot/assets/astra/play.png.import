@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c26p8eeci6k3p"
-path="res://.godot/imported/lamp6.png-500771136b0098666cbfa76807c5d5f4.ctex"
+uid="uid://b8irsljxlbas7"
+path="res://.godot/imported/play.png-c7f23dcbfc5eb4d56e475f3368fd6654.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/astra/lamp6.png"
-dest_files=["res://.godot/imported/lamp6.png-500771136b0098666cbfa76807c5d5f4.ctex"]
+source_file="res://assets/astra/play.png"
+dest_files=["res://.godot/imported/play.png-c7f23dcbfc5eb4d56e475f3368fd6654.ctex"]
 
 [params]
 

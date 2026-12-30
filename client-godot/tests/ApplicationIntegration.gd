@@ -362,8 +362,7 @@ func _console_safe(console: Control) -> bool:
 
 func hardware_controls_check() -> bool:
 	var world: Node3D = app.computer.world
-	var play: Node3D = world.dials[world.PLAY_DIAL]
-	var knobs := {world.PLAY_DIAL: app.computer.start_button, world.DECK_DIAL: app.computer.deck_knob, world.BRIGHT_DIAL: app.computer.bright_knob}
+	var knobs := {world.DECK_DIAL: app.computer.deck_knob, world.BRIGHT_DIAL: app.computer.bright_knob}
 	for index in knobs:
 		var center: Vector2 = world.window_point(world.dials[index].position)
 		if not check(knobs[index].is_visible_in_tree() and knobs[index].get_rect().has_point(center), "Every knob's hit area covers its rendered knob"): return false
@@ -371,10 +370,10 @@ func hardware_controls_check() -> bool:
 	app.computer.start_button.mouse_exited.emit()
 	await app.get_tree().create_timer(0.12).timeout
 	app.computer.start_button.mouse_entered.emit()
-	if not await until(func(): return is_equal_approx(world._dial_glow(world.PLAY_DIAL), 1.0) and app.computer.knob_tag.visible and app.computer.knob_tag.text == "PLAY", "Hover lights the knob and names it"): return false
+	if not await until(func(): return world.play_hot and world.play_light > 1.05, "Hover brightens PLAY"): return false
 	await capture("app-play-knob-hover")
 	app.computer.start_button.mouse_exited.emit()
-	if not await until(func(): return is_zero_approx(world._dial_glow(world.PLAY_DIAL)) and not app.computer.knob_tag.visible, "Leaving the knob clears its light and name"): return false
+	if not await until(func(): return not world.play_hot and is_equal_approx(world.play_light, 1.0), "Leaving PLAY returns its resting light"): return false
 	# Real mouse-down, hold and drag-off through the native hit region.
 	var point: Vector2 = app.computer.start_button.get_global_rect().get_center()
 	var press := InputEventMouseButton.new()
@@ -393,7 +392,7 @@ func hardware_controls_check() -> bool:
 		await app.get_tree().process_frame
 		_pointer_input(press)
 	await app.get_tree().create_timer(0.2).timeout
-	if not check(not app.busy and world.play_held and is_equal_approx(play.rotation.z, world.PLAY_TURN), "Mouse-down turns and holds PLAY before its action runs"): return false
+	if not check(not app.busy and world.play_held and is_equal_approx(world.play_depth, 1.0), "Mouse-down pushes in and holds PLAY before its action runs"): return false
 	await capture("app-play-key-held")
 	motion.position = Vector2(20, app.size.y * 0.45)
 	motion.global_position = motion.position
@@ -407,7 +406,7 @@ func hardware_controls_check() -> bool:
 	if headless: app.computer.start_button.button_up.emit()
 	else: _pointer_input(press)
 	await app.get_tree().create_timer(0.35).timeout
-	if not check(not app.busy and app.view == "menu" and is_zero_approx(play.rotation.z), "Dragging off PLAY springs it back without launching a match"): return false
+	if not check(not app.busy and app.view == "menu" and is_zero_approx(world.play_depth), "Dragging off PLAY springs it back without launching a match"): return false
 	# The other two knobs, by click and by wheel.
 	var first: String = app.selected_id
 	await click_control(app.computer.deck_knob)
@@ -588,7 +587,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	else: await click_control(app.start_button)
 	if not check(app.busy and app.computer.phase == "play_press", "Physical Play starts the key press before preparing artwork or loading the floppy"): return false
 	await app.get_tree().create_timer(0.03).timeout
-	if not check(app.computer.world.dials[app.computer.world.PLAY_DIAL].rotation.z < -0.05 and not app.computer.world.disk.visible, "PLAY visibly turns before the floppy lifts"): return false
+	if not check(app.computer.world.play_depth > 0.05 and not app.computer.world.disk.visible, "PLAY visibly presses in before the floppy lifts"): return false
 	app._render_deck()
 	if not check(app.computer.phase == "play_press", "Background deck refresh cannot reset the PLAY release before a launch key exists"): return false
 	await capture("app-play-button-press")
@@ -599,7 +598,7 @@ func enter_game(keyboard: bool = false) -> bool:
 	if is_instance_valid(app.confirm) and app.confirm.visible:
 		await capture("app-artwork-gate-failure")
 		return check(false, "Artwork gate blocked launch: " + app.confirm.dialog_text)
-	if not check(is_zero_approx(app.computer.world.dials[app.computer.world.PLAY_DIAL].rotation.z), "PLAY has sprung back before the floppy moves"): return false
+	if not check(is_zero_approx(app.computer.world.play_depth), "PLAY has sprung back before the floppy moves"): return false
 	var key: String = app.launch_key
 	await app.get_tree().create_timer(0.6).timeout
 	await capture("app-deck-insertion")

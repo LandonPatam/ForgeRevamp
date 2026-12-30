@@ -1,6 +1,6 @@
 # Computer menu
 
-The home computer is the Astra: one Cycles render of the cabinet, its light and its shadows, with live parts laid over it. The deck carousel, disk insertion, boot log, table reveal, settings zoom, parked session disk and desk units work as before. (The earlier procedural Macintosh-style computer is in git history before this change.)
+The home computer is the Astra: one Cycles render of the cabinet seen straight on, its light and its shadows, with live parts laid over it. The deck carousel, disk insertion, boot log, table reveal, settings zoom, parked session disk and desk units work as before. (The earlier procedural Macintosh-style computer is in git history before this change.)
 
 ## How it is put together
 
@@ -10,11 +10,12 @@ The home computer is the Astra: one Cycles render of the cabinet, its light and 
 | --- | --- |
 | Cabinet, room, glow | `assets/astra/cabinet.png` on a plane far behind everything (`AstraCabinet.gdshader`). Past its edges the room continues from the photograph's own edge pixels. |
 | Glass | `MenuSurface` in `assets/astra/controls.glb` (`AstraGlass.gdshader`). Transparent display pixels show a plain glow in the render's screen colors, without its line artwork; opaque ones (table, settings) replace it. |
+| PLAY button, party lights | `play.png` and `lamp1..4.png`: each light rendered alone and added to the cabinet, which is rendered with them off. Pressing PLAY shrinks the key into its surround (`play_depth`). |
 | Three knobs | `PowerDial`, `SelectDial`, `ActionDial` in the same file (`AstraDial.gdshader`). Hidden for now, so the photographed knobs show and do not turn; they still place the hit areas. |
 | Drive | Part of the photograph. `AstraCabinet.gdshader` flickers its lamp with activity and turns it amber for FORMAT. |
 | Floppy | `AstraDisk.gdshader`; anything past the back of the drive throat (`PLATE_Z`) is discarded, because the cabinet in front of it is a photograph. |
 
-**The camera never moves.** The photograph is only correct from the render camera, so `set_view(rect)` changes just the lens (an off-center frustum), showing `rect`, in photograph pixels, across the window. Everything stays registered at every zoom level. `ComputerMenu.computer_rect()` places the computer in the window; `glass_view()` is the window-shaped rectangle on the glass that a full zoom ends on. The glass is seen at an angle, so the picture straightens from the tube's surface to exact window pixels during the zoom (`projection_blend`, `clean_view`).
+**The camera never moves.** The photograph is only correct from the render camera, so `set_view(rect)` changes just the lens (an off-center frustum), showing `rect`, in photograph pixels, across the window. Everything stays registered at every zoom level. `ComputerMenu.computer_rect()` places the computer in the window; `glass_view()` is the window-shaped rectangle on the glass that a full zoom ends on. The glass is curved, so the picture straightens from the tube's surface to exact window pixels during the zoom (`projection_blend`, `clean_view`).
 
 `screen_point(uv)` / `screen_uv(point)` are a polynomial fit of the glass surface, used for mouse input on the console.
 
@@ -22,7 +23,8 @@ The home computer is the Astra: one Cycles render of the cabinet, its light and 
 
 - **Top knob:** screen brightness, two levels, saved in `user://menu-appearance.cfg`.
 - **Lower left knob:** next deck; the wheel goes both ways. Left/Right keys do the same.
-- **Lower right knob:** PLAY, and ready-up online. Dragging off cancels. Enter does the same. The red lamp under the meter answers it and online ready changes.
+- **PLAY button:** start, and ready-up online. Dragging off cancels. Enter does the same. It is dim while it cannot be pressed, brighter under the mouse, and flares with the red lamp under the meter on online ready changes.
+- **Lower right knob:** no function yet.
 - Hovering a knob shows its name.
 - **SETTINGS** is in the header beside Deck Editor.
 - **Light switch** is in the deck editor and affects only the editor. Home is always dark.
@@ -65,6 +67,6 @@ The source (`AstraComputerModel/`: Blender file, full GLB and demo) is not part 
 - `node client-godot/tools/zoom-check.mjs`: pixel-exact handoff at 16:10, 16:9 and ultrawide, and glass hit testing.
 - `node client-godot/tools/app-check.mjs --render --menu-preview` (or `--editor-preview`, or neither for the whole flow).
 
-## Orange lights
+## Party lights and PLAY
 
-`cabinet.png` is rendered with the six orange lights off. Each `lamp1..6.png` holds one light and the glow it casts, cropped to `lamp_rect` in `AstraCabinet.gdshader`, which adds them in linear light so all six together equal the original render. `ComputerWorld.lamps_lit` sets how many are on: `ComputerMenu` passes the number of seated players (bots included), or the boot log's progress while a table loads.
+`cabinet.png` is rendered with the four party lights and PLAY off. Each `lamp1..4.png` holds one light and the glow it casts (including a quarter of the strip's reflection along the base), and `play.png` the lit button, cropped to `lamp_rect` and `play_rect` in `AstraCabinet.gdshader`, which adds them in linear light so all of them together equal the original render. `ComputerWorld.lamps_lit` sets how many lights are on: `ComputerMenu` passes the number of seated players (bots included), or the boot log's progress while a table loads. To rebuild them from the model, run `tools/render-computer.py` in Blender, then `tools/pack-computer.py`, and copy the printed rectangles into the shader.

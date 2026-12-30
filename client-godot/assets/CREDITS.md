@@ -2,7 +2,7 @@
 
 ## Astra computer
 
-`astra/cabinet.png` and `astra/controls.glb` are the home computer's cabinet render and live parts, from the project's own Astra model (`SingleMonitor5K/` in its handoff; re-rendered from its `Terminal-76.blend` with the orange lights as separate layers, `astra/lamp1..6.png`, using `tools/render-computer.py` and `tools/pack-computer.py`). `astra/floppy_base.png` and `astra/floppy_light.png` are renders of its disk model (`Floppies/Astra-Disks.blend`) made with `tools/render-floppy.py`.
+`astra/cabinet.png` and `astra/controls.glb` are the home computer's cabinet render and live parts, from the project's own Astra model (`SingleMonitorFront/Terminal-76-Front.blend`; rendered with the party lights and PLAY button as separate layers, `astra/lamp1..4.png` and `astra/play.png`, using `tools/render-computer.py` and `tools/pack-computer.py`). `astra/floppy_base.png` and `astra/floppy_light.png` are renders of its disk model (`Floppies/Astra-Disks.blend`) made with `tools/render-floppy.py`.
 
 ## Mana icons
 

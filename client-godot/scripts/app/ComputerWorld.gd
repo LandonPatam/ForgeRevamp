@@ -1,8 +1,8 @@
 extends Node3D
 signal disk_entering
 ## The baked Astra computer. The cabinet, its light and its shadows are one
-## rendered photograph (assets/astra/cabinet.png); the glass, three knobs and the
-## travelling floppy are live geometry in the model's own coordinates. The camera therefore never moves or turns: zooming
+## rendered photograph (assets/astra/cabinet.png), with its party lights and PLAY
+## button as added light; the glass and the travelling floppy are live geometry in the model's own coordinates. The camera therefore never moves or turns: zooming
 ## only pans and scales its lens (`view`, in photograph pixels), which keeps
 ## every live part registered with the photograph.
 const CABINET := preload("res://assets/astra/cabinet.png")
@@ -10,23 +10,22 @@ const MODEL := preload("res://assets/astra/controls.glb")
 ## Photograph coordinates: half the pixels of the 5120x2880 file.
 const FRAME := Vector2(2560, 1440)
 ## The render's lens is shifted: its axis meets the photograph here.
-const PRINCIPAL := Vector2(1251.84, 737.92)
+const PRINCIPAL := Vector2(1280, 579.2)
 const UNIT := 0.00028698979 # tangent per photograph pixel
-const CAMERA_POSE := Transform3D(
-	Vector3(0.969441, 0, 0.245325), Vector3(-0.013456, 0.998495, 0.053174),
-	Vector3(-0.244956, -0.05485, 0.967981), Vector3(-4.06, 0.56, 14.6))
+const CAMERA_POSE := Transform3D(Basis.IDENTITY, Vector3(0, 2.014, 14.95))
 ## The computer's silhouette, down to the lower edge of its front panel.
-const DEVICE := Rect2(634, 62, 1318, 988)
-## Knobs, in the model's order.
-enum {BRIGHT_DIAL, DECK_DIAL, PLAY_DIAL}
+const DEVICE := Rect2(635, 79, 1291, 961)
+## The PLAY button in its surround.
+const PLAY_KEY := Rect2(1628.5, 949, 210.5, 57.5)
+const PLAY_PRESS_SECONDS := 0.09
+## Knobs, in the model's order. The third has no function yet.
+enum {BRIGHT_DIAL, DECK_DIAL}
 const DIAL_NAMES := ["PowerDial", "SelectDial", "ActionDial"]
 const DIAL_RADIUS := 0.205
 const DIAL_FINISHES := {
 	"Bakelite": Color("221820"), "Bead blasted aluminium": Color("99828c"),
 	"Dial faces": Color("423643"), "Porcelain enamel": Color("ffdfb8")}
 const DECK_STEP := 0.77
-const PLAY_TURN := -0.85
-const PLAY_TURN_SECONDS := 0.12
 const DIMMED := 0.56
 ## The photographed floppy drive; Z is the feed direction and PLATE_Z the back
 ## of its throat, past which the disk is out of sight.
@@ -37,7 +36,7 @@ const DISK_SIZE := 1.27
 ## A paused game's disk rests with this much of it out of the slot.
 const PARKED_OUT := 0.72
 ## It tips down as it comes out, or the camera would see only its edge.
-const PARKED_TIP := 0.30
+const PARKED_TIP := 0.17
 const DRIVE_ROTATION := Quaternion(-0.5, -0.5, -0.5, 0.5)
 var camera: Camera3D
 var view := Rect2(Vector2.ZERO, FRAME)
@@ -45,9 +44,9 @@ var home_view := Rect2(Vector2.ZERO, FRAME)
 var screen: MeshInstance3D
 var screen_material: ShaderMaterial
 var cabinet_material: ShaderMaterial
-## How many of the six orange lights are lit; fractions dim the last one.
+## How many of the four party lights are lit; fractions dim the last one.
 var lamps_lit := 1.0
-var lamp_levels := PackedFloat32Array([0, 0, 0, 0, 0, 0])
+var lamp_levels := PackedFloat32Array([0, 0, 0, 0])
 var disk: Node3D
 var disk_face: MeshInstance3D
 var disk_body: MeshInstance3D
@@ -69,6 +68,11 @@ var dial_hovers: Array[Tween] = [null, null, null]
 var deck_angle := 0.0
 var brightness := 1.0
 var play_held := false
+var play_hot := false
+## How far the key is pushed in, and how brightly it is lit.
+var play_depth := 0.0
+var play_light := 0.0
+var play_travel: Tween
 var play_feedback_pending := false
 var play_down_at := 0
 var play_enabled := false
@@ -111,7 +115,7 @@ func _build_cabinet() -> void:
 	cabinet_material = _shader("AstraCabinet.gdshader")
 	cabinet_material.set_shader_parameter("cabinet", CABINET)
 	cabinet_material.set_shader_parameter("ready_glow", 0.0)
-	for index in 6: cabinet_material.set_shader_parameter("lamp%d" % (index + 1), load("res://assets/astra/lamp%d.png" % (index + 1)))
+	for layer in ["lamp1", "lamp2", "lamp3", "lamp4", "play"]: cabinet_material.set_shader_parameter(layer, load("res://assets/astra/%s.png" % layer))
 	cabinet_material.set_shader_parameter("lamps", lamp_levels)
 	var plane := QuadMesh.new()
 	plane.size = Vector2.ONE * 400.0
@@ -164,9 +168,9 @@ func at_home() -> bool:
 ## A window-shaped piece of the photograph lying entirely on the glass.
 func glass_view(viewport_size: Vector2) -> Rect2:
 	var aspect := viewport_size.x / viewport_size.y
-	var width := minf(510.0, 510.0 * aspect)
+	var width := minf(620.0, 620.0 * aspect)
 	var extent := Vector2(width, width / aspect)
-	return Rect2(Vector2(1195, 513) - extent * 0.5, extent)
+	return Rect2(Vector2(1114, 507.4) - extent * 0.5, extent)
 
 func _move_view(tween: Tween, target: Callable, duration: float) -> void:
 	var from := view
@@ -220,8 +224,7 @@ func dial_rect(index: int) -> Rect2:
 	return bounds
 
 func set_dial_hover(index: int, hot: bool) -> void:
-	if index == PLAY_DIAL and not hot and play_held: end_play_press(true)
-	var level := 1.0 if hot and (index != PLAY_DIAL or play_enabled) else 0.0
+	var level := 1.0 if hot else 0.0
 	if dial_hovers[index] != null: dial_hovers[index].kill()
 	dial_hovers[index] = create_tween()
 	dial_hovers[index].tween_method(_set_dial_glow.bind(index), _dial_glow(index), level, 0.10)
@@ -250,31 +253,43 @@ func set_brightness(value: float, animated := true) -> void:
 	if animated: turn_dial(BRIGHT_DIAL, angle)
 	else: dials[BRIGHT_DIAL].rotation.z = angle
 
+# --- PLAY -------------------------------------------------------------------
+
+func play_rect() -> Rect2:
+	return Rect2((PLAY_KEY.position - view.position) * _viewport_size() / view.size, PLAY_KEY.size * _viewport_size() / view.size)
+
 func set_play_enabled(value: bool) -> void:
 	play_enabled = value
-	if not value: set_dial_hover(PLAY_DIAL, false)
+	if not value: set_play_hover(false)
+
+func set_play_hover(hot: bool) -> void:
+	if not hot and play_held: end_play_press(true)
+	play_hot = hot and play_enabled
+
+func _set_play_depth(value: float) -> void:
+	play_depth = value
+	cabinet_material.set_shader_parameter("play_depth", value)
 
 func begin_play_press() -> void:
 	if play_held: return
 	play_held = true
 	play_feedback_pending = true
 	play_down_at = Time.get_ticks_msec()
-	_update_play_lamp()
-	turn_dial(PLAY_DIAL, PLAY_TURN, PLAY_TURN_SECONDS)
+	if play_travel != null: play_travel.kill()
+	play_travel = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	play_travel.tween_method(_set_play_depth, play_depth, 1.0, PLAY_PRESS_SECONDS)
 
 func end_play_press(canceled: bool = false) -> void:
 	if not play_held: return
 	play_held = false
 	if canceled: play_feedback_pending = false
-	# A quick tap still finishes the turn before the knob springs back; a long
-	# hold returns at once.
-	var remaining := 0.0 if canceled else maxf(0.0, PLAY_TURN_SECONDS - (Time.get_ticks_msec() - play_down_at) / 1000.0)
-	if dial_turns[PLAY_DIAL] != null: dial_turns[PLAY_DIAL].kill()
-	var release := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	if remaining > 0.0: release.tween_property(dials[PLAY_DIAL], "rotation:z", PLAY_TURN, remaining)
-	release.tween_property(dials[PLAY_DIAL], "rotation:z", 0.0, 0.24)
-	release.tween_callback(_update_play_lamp)
-	dial_turns[PLAY_DIAL] = release
+	# A quick tap still bottoms out before the key springs back; a long hold
+	# returns at once.
+	var remaining := 0.0 if canceled else maxf(0.0, PLAY_PRESS_SECONDS - (Time.get_ticks_msec() - play_down_at) / 1000.0)
+	if play_travel != null: play_travel.kill()
+	play_travel = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	if remaining > 0.0: play_travel.tween_method(_set_play_depth, play_depth, 1.0, remaining)
+	play_travel.tween_method(_set_play_depth, 1.0 if remaining > 0.0 else play_depth, 0.0, 0.24)
 
 func click_play() -> void:
 	if not play_feedback_pending: begin_play_press()
@@ -283,9 +298,9 @@ func click_play() -> void:
 	await wait_for_play_feedback()
 
 func wait_for_play_feedback() -> void:
-	# Release replaces the turn with a new tween. Follow whichever is current.
-	while dial_turns[PLAY_DIAL] != null and dial_turns[PLAY_DIAL].is_running(): await get_tree().process_frame
-	# Present the returned knob before camera movement or synchronous setup work.
+	# Release replaces the press with a new tween. Follow whichever is current.
+	while play_travel != null and play_travel.is_running(): await get_tree().process_frame
+	# Present the returned key before camera movement or synchronous setup work.
 	if DisplayServer.get_name() == "headless": await get_tree().process_frame
 	else: await RenderingServer.frame_post_draw
 
@@ -297,10 +312,7 @@ func pulse_ready_led() -> void:
 
 func _set_ready_led_level(value: float) -> void:
 	ready_led_level = value
-	_update_play_lamp()
-
-func _update_play_lamp() -> void:
-	cabinet_material.set_shader_parameter("ready_glow", 1.0 if play_held else ready_led_level)
+	cabinet_material.set_shader_parameter("ready_glow", value)
 
 # --- Floppy -----------------------------------------------------------------
 
@@ -440,12 +452,16 @@ func _process(delta: float) -> void:
 		var near := 0.2 if resting else 1.0 - smoothstep(0.6, 5.0, disk.position.distance_to(DRIVE_CENTER))
 		for part in [disk_face, disk_body]: part.material_override.set_shader_parameter("approach", near)
 	var changed := false
-	for index in 6:
+	for index in 4:
 		var wanted := clampf(lamps_lit - index, 0, 1)
 		if is_equal_approx(lamp_levels[index], wanted): continue
 		lamp_levels[index] = move_toward(lamp_levels[index], wanted, delta * 5.0)
 		changed = true
 	if changed: cabinet_material.set_shader_parameter("lamps", lamp_levels)
+	# PLAY glows while it can be pressed, and flares with online ready changes.
+	var glow := (1.3 if play_hot else 1.0) if play_enabled or play_held else 0.12
+	play_light = move_toward(play_light, glow, delta * 5.0)
+	cabinet_material.set_shader_parameter("play_light", play_light * (1.0 - 0.3 * play_depth) + 0.5 * ready_led_level)
 	drive_activity = maxf(0, drive_activity - delta)
 	var lit := drive_activity > 0 and sin(drive_activity * 140) > -0.25 if drive_log_active else working and sin(Time.get_ticks_msec() * 0.014) > 0
 	# The lamp is photographed lit: activity flickers it, FORMAT turns it amber.
@@ -501,13 +517,12 @@ func zoom_out(texture: Texture2D, viewport_size: Vector2, duration: float = 0.95
 
 func reset_view() -> void:
 	launch_generation += 1
-	for tween in [animation, channel_animation, dial_turns[PLAY_DIAL]]:
+	for tween in [animation, channel_animation, play_travel]:
 		if tween != null: tween.kill()
 	play_held = false
 	play_feedback_pending = false
-	dials[PLAY_DIAL].rotation.z = 0.0
-	set_dial_hover(PLAY_DIAL, false)
-	_update_play_lamp()
+	play_hot = false
+	_set_play_depth(0.0)
 	working = false
 	drive_log_active = false
 	drive_format_active = false

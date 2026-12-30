@@ -98,7 +98,7 @@ var monitor_hovered := false
 var last_monitor_position := Vector2.ZERO
 ## The paused game on the monitor, and the hit area of its floppy in the drive.
 var session_disk: Control
-## Seated players, bots included: one orange light each.
+## Seated players, bots included: one party light each.
 var party_count := 1
 var slot_button: Button
 var light_switch: Button
@@ -165,7 +165,7 @@ func _ready() -> void:
 	monitor_root.add_child(monitor_body)
 	world.set_display(monitor_view.get_texture())
 	start_button = Button.new()
-	start_button.name = "PlayKnob"
+	start_button.name = "PlayButton"
 	start_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	start_button.tooltip_text = "Play selected deck"
 	start_button.z_index = 45
@@ -175,8 +175,8 @@ func _ready() -> void:
 	start_button.button_up.connect(func(): world.end_play_press())
 	start_button.pressed.connect(func():
 		if phase == "idle": start_requested.emit())
-	start_button.mouse_entered.connect(_hover_knob.bind(start_button, World.PLAY_DIAL, "PLAY", true))
-	start_button.mouse_exited.connect(_hover_knob.bind(start_button, World.PLAY_DIAL, "PLAY", false))
+	start_button.mouse_entered.connect(func(): if phase == "idle": world.set_play_hover(true))
+	start_button.mouse_exited.connect(func(): world.set_play_hover(false))
 	add_child(start_button)
 	deck_knob = _knob("DeckKnob", World.DECK_DIAL, "NEXT DECK", func(): step_deck(1))
 	deck_knob.gui_input.connect(func(event: InputEvent):
@@ -659,7 +659,11 @@ func _hide_knobs() -> void:
 
 func _position_play_button() -> void:
 	if start_button == null or phase != "idle": return
-	var knobs := {World.PLAY_DIAL: start_button, World.DECK_DIAL: deck_knob, World.BRIGHT_DIAL: bright_knob}
+	var play: Rect2 = world.play_rect()
+	start_button.visible = editor_progress < 0.01
+	start_button.position = play.position
+	start_button.size = play.size
+	var knobs := {World.DECK_DIAL: deck_knob, World.BRIGHT_DIAL: bright_knob}
 	for dial in knobs:
 		var bounds: Rect2 = world.dial_rect(dial)
 		knobs[dial].visible = editor_progress < 0.01
@@ -953,10 +957,10 @@ func _sync_session() -> void:
 	else: world.remove_parked()
 	if phase == "idle": _position_play_button.call_deferred()
 
-## The orange lights count the party, and fill up while a table loads.
+## The party lights count the party, and fill up while a table loads.
 func _process(_delta: float) -> void:
 	var loading: bool = is_instance_valid(boot_log) and boot_log.active
-	world.lamps_lit = boot_log.value * 6.0 if loading else float(party_count)
+	world.lamps_lit = boot_log.value * 4.0 if loading else float(party_count)
 
 func insert_session_disk() -> void:
 	phase = "inserting"

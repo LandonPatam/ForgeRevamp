@@ -5,17 +5,21 @@ render_mode unshaded, cull_disabled;
 #include "res://scripts/app/AstraTone.gdshaderinc"
 uniform sampler2D cabinet : filter_linear_mipmap, repeat_disable;
 uniform vec2 frame = vec2(2560.0, 1440.0);
-uniform vec2 principal = vec2(1251.84, 737.92);
+uniform vec2 principal = vec2(1280.0, 579.2);
 uniform float unit = 0.00028698979; // tangent per photo pixel
-// The six orange lights, each rendered alone with the glow it casts (tools/render-computer.py).
+// The party lights and PLAY, each rendered alone with the glow it casts (tools/render-computer.py).
 uniform sampler2D lamp1 : filter_linear_mipmap, repeat_disable;
 uniform sampler2D lamp2 : filter_linear_mipmap, repeat_disable;
 uniform sampler2D lamp3 : filter_linear_mipmap, repeat_disable;
 uniform sampler2D lamp4 : filter_linear_mipmap, repeat_disable;
-uniform sampler2D lamp5 : filter_linear_mipmap, repeat_disable;
-uniform sampler2D lamp6 : filter_linear_mipmap, repeat_disable;
-uniform vec4 lamp_rect = vec4(540.0, 596.0, 1152.0, 804.0); // photo pixels
-uniform float lamps[6];
+uniform sampler2D play : filter_linear_mipmap, repeat_disable;
+uniform vec4 lamp_rect = vec4(620.0, 844.0, 1200.0, 352.0); // photo pixels
+uniform vec4 play_rect = vec4(644.0, 620.0, 1456.0, 756.0);
+uniform float lamps[4];
+uniform float play_light = 1.0;
+uniform float play_depth = 0.0;
+const vec2 KEY_CENTER = vec2(1733.75, 977.7);
+const vec2 KEY_HALF = vec2(100.5, 25.0);
 uniform float ready_glow = 0.0;
 uniform float drive_lamp = 1.0;
 uniform float drive_format = 0.0;
@@ -29,12 +33,22 @@ vec3 to_display(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-6)), 
 
 void fragment() {
     vec2 photo = principal + vec2(VERTEX.x, -VERTEX.y) / -VERTEX.z / unit;
+    vec2 across = dFdx(photo) / frame;
+    vec2 down = dFdy(photo) / frame;
+    // Pushed in, the PLAY key shrinks away from its surround.
+    float gap = 0.0;
+    vec2 key = photo - KEY_CENTER;
+    if (play_depth > 0.0 && all(lessThan(abs(key), KEY_HALF))) {
+        key *= KEY_HALF / (KEY_HALF - vec2(3.5, 2.5) * play_depth);
+        gap = any(greaterThan(abs(key), KEY_HALF)) ? 1.0 : 0.0;
+        photo = KEY_CENTER + clamp(key, -KEY_HALF, KEY_HALF);
+    }
     // Photo pixels are half a texture pixel in the 5120-wide layers.
-    float lamp_lod = max(0.0, log2(length(dFdx(photo)) * 2.0));
+    float lamp_lod = max(0.0, log2(length(across * frame) * 2.0));
     vec2 inside = clamp(photo, vec2(24.0), frame - 24.0);
     // Past the photograph the room continues from its softened edge.
     float beyond = clamp(length(photo - inside) / 90.0, 0.0, 1.0);
-    vec3 near = texture(cabinet, clamp(photo, vec2(1.0), frame - 1.0) / frame).rgb;
+    vec3 near = textureGrad(cabinet, clamp(photo, vec2(1.0), frame - 1.0) / frame, across, down).rgb;
     // Averaged along the edge only, so the floor line runs on unbroken.
     vec3 room = vec3(0.0);
     vec2 inward = sign(frame * 0.5 - photo) * step(vec2(1.0), abs(photo - inside));
@@ -47,16 +61,20 @@ void fragment() {
         light += to_linear(textureLod(lamp2, spot, lamp_lod).rgb) * lamps[1];
         light += to_linear(textureLod(lamp3, spot, lamp_lod).rgb) * lamps[2];
         light += to_linear(textureLod(lamp4, spot, lamp_lod).rgb) * lamps[3];
-        light += to_linear(textureLod(lamp5, spot, lamp_lod).rgb) * lamps[4];
-        light += to_linear(textureLod(lamp6, spot, lamp_lod).rgb) * lamps[5];
         color = to_display(clamp(to_linear(color) + light, vec3(0.0), vec3(1.0)));
     }
+    spot = (photo - play_rect.xy) / play_rect.zw;
+    if (all(greaterThan(spot, vec2(0.0))) && all(lessThan(spot, vec2(1.0)))) {
+        vec3 light = to_linear(textureLod(play, spot, lamp_lod).rgb) * play_light;
+        color = to_display(clamp(to_linear(color) + light, vec3(0.0), vec3(1.0)));
+    }
+    color *= 1.0 - 0.85 * gap;
     // The drive's own lamp.
-    float pilot = 1.0 - smoothstep(9.0, 22.0, length(photo - vec2(1314.0, 1003.5)));
+    float pilot = 1.0 - smoothstep(9.0, 22.0, length(photo - vec2(1244.7, 998.4)));
     vec3 amber = vec3(1.0, 0.26, 0.015) * max(color.g, color.b);
     color = mix(color, mix(color, amber, drive_format) * drive_lamp, pilot);
     // The red lamp under the meter answers PLAY and online ready changes.
-    float lamp = length(photo - vec2(1782.0, 397.0));
+    float lamp = length(photo - vec2(1760.0, 361.8));
     color += vec3(1.0, 0.10, 0.12) * (exp(-lamp * lamp / 90.0) + 0.16 * exp(-lamp * lamp / 1500.0)) * ready_glow;
     ALBEDO = exact(color + noise(FRAGCOORD.xy) * 0.0012);
 }

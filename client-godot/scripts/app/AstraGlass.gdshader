@@ -5,7 +5,7 @@ render_mode unshaded, cull_disabled;
 #include "res://scripts/app/AstraTone.gdshaderinc"
 uniform sampler2D cabinet : filter_linear_mipmap, repeat_disable;
 uniform vec2 frame = vec2(2560.0, 1440.0);
-uniform vec2 principal = vec2(1251.84, 737.92);
+uniform vec2 principal = vec2(1280.0, 579.2);
 uniform float unit = 0.00028698979;
 uniform sampler2D display_texture : source_color, filter_linear;
 uniform sampler2D channel_texture : source_color, filter_linear;
