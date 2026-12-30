@@ -3,10 +3,10 @@ extends Control
 ## bottom. Layout stays inside the tube's rounded safe area.
 ## Dark plum over the tube's own sunset glow (AstraGlass), with the glow's gold for
 ## highlights. ALERT is gold on a plum plate, since no warning color reads on pink.
-const INK := Color("2b0717")
-const DIM := Color("4d0a28")
+const INK := Color("200411")
+const DIM := Color("3f0720")
 const EDGE := Color("741739")
-const PANEL := Color("ffe08a")
+const PANEL := Color("f6cf7c")
 const ALERT := Color("ffe9a6")
 const DESIGN_SIZE := Vector2(768, 768)
 const SAFE_RECT := Rect2(64, 60, 640, 640)

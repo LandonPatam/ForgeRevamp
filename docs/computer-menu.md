@@ -29,7 +29,7 @@ The home computer is the Astra: one Cycles render of the cabinet, its light and 
 
 ## Screen
 
-`DeckConsole.gd`, `MatchBootLog.gd` and `FormatLog.gd` draw in a 768x768 design space, close to the tube's real shape, with text inside `SAFE_RECT`. Dark plum text (`INK`, `DIM`, `EDGE`) sits directly on the sunset glow that `AstraGlass.gdshader` paints; `PANEL` gold marks highlights, and `ALERT` is gold on a plum plate. `StartupScreen.gd` uses the same palette.
+`DeckConsole.gd`, `MatchBootLog.gd` and `FormatLog.gd` draw in a 768x768 design space, close to the tube's real shape, with text inside `SAFE_RECT`. Dark plum text (`INK`, `DIM`, `EDGE`) sits directly on the sunset glow that `AstraGlass.gdshader` paints, a little below the render's brightness, under scan lines, darkened corners and a slow rolling band; `PANEL` gold marks highlights, and `ALERT` is gold on a plum plate. `StartupScreen.gd` uses the same palette.
 
 ## Carousel
 

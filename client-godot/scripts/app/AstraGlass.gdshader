@@ -30,6 +30,8 @@ void fragment() {
     art *= 1.0 - 0.16 * smoothstep(0.35, 0.80, length(UV - 0.5));
     vec2 sun = mat2(vec2(0.97, -0.24), vec2(0.24, 0.97)) * (UV - vec2(0.47, 0.53));
     art = mix(art, vec3(1.0, 0.82, 0.45), 0.80 * exp(-dot(sun * vec2(3.0, 6.6), sun * vec2(3.0, 6.6))));
+    // Turned down from the photograph, so it glows without glaring.
+    art = mix(vec3(dot(art, vec3(0.30, 0.59, 0.11))), art, 0.94) * 0.94;
     art *= smoothstep(0.12, 0.60, baked.r);
     vec2 uv = mix(UV, SCREEN_UV, projection_blend);
 
@@ -75,8 +77,15 @@ void fragment() {
         color = mix(color, vec3(snow) * vec3(0.90, 0.52, 0.46), envelope * (0.30 + tracking * 0.24));
         color += vec3(0.26, 0.11, 0.08) * tracking * envelope;
     }
-    float lines = 1.0 - 0.06 * (0.5 - 0.5 * cos(UV.y * 1507.96)) * glass;
+    // Scan lines, few enough to stay clear of the pixel grid at small windows
+    // (they soften if they ever get too close), and a faint band rolling down.
+    const float LINES = 104.0;
+    float spacing = 1.0 / max(1e-5, fwidth(UV.y) * LINES);
+    float lines = 1.0 - 0.27 * smoothstep(1.8, 2.8, spacing) * (0.5 + 0.5 * cos(UV.y * LINES * 6.2831853)) * glass;
+    float roll = fract(UV.y - TIME * 0.07);
+    lines *= 1.0 + 0.05 * exp(-pow((roll - 0.5) / 0.10, 2.0)) * glass;
     vec2 q = abs(UV * 2.0 - 1.0);
     float vignette = 1.0 - 0.22 * shown.a * glass * smoothstep(0.80, 1.0, max(q.x, q.y));
+    vignette *= 1.0 - 0.20 * glass * smoothstep(0.55, 1.35, length(q));
     ALBEDO = exact(color * lines * vignette);
 }

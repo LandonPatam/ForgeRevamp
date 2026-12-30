@@ -22,7 +22,7 @@ func _ready() -> void:
 	add_child(disk)
 	disk.shell_color = SHELL
 	disk.face_material.set_shader_parameter("shell_color", SHELL)
-	resume_button = _key(RESUME_RECT, 42, PANEL, Color("fff3c4"))
+	resume_button = _key(RESUME_RECT, 42, PANEL, Color("ffe6a4"))
 	resume_button.pressed.connect(func(): resume_requested.emit())
 	end_button = _key(END_RECT, 26, Color(PANEL, 0.12), Color(PANEL, 0.6))
 	end_button.pressed.connect(func(): end_requested.emit())
