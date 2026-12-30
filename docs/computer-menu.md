@@ -9,10 +9,10 @@ The home computer is the Astra: one Cycles render of the cabinet, its light and 
 | Part | Source |
 | --- | --- |
 | Cabinet, room, glow | `assets/astra/cabinet.png` on a plane far behind everything (`AstraCabinet.gdshader`). Past its edges the room continues from the photograph's own edge pixels. |
-| Glass | `MenuSurface` in `assets/astra/controls.glb` (`AstraGlass.gdshader`). Transparent display pixels show the baked screen artwork; opaque ones (table, settings) replace it. |
-| Three knobs | `PowerDial`, `SelectDial`, `ActionDial` in the same file (`AstraDial.gdshader`). |
-| Drive plate | One quad on the lower front (`AstraDrive.gdshader`). Its metal samples the photograph, so the baked light runs across it. The only addition to the cabinet. |
-| Floppy | `AstraDisk.gdshader`; anything past the plate is discarded, because the cabinet in front of it is a photograph. |
+| Glass | `MenuSurface` in `assets/astra/controls.glb` (`AstraGlass.gdshader`). Transparent display pixels show a plain glow in the render's screen colors, without its line artwork; opaque ones (table, settings) replace it. |
+| Three knobs | `PowerDial`, `SelectDial`, `ActionDial` in the same file (`AstraDial.gdshader`). Hidden for now, so the photographed knobs show and do not turn; they still place the hit areas. |
+| Drive | Part of the photograph. `AstraCabinet.gdshader` flickers its lamp with activity and turns it amber for FORMAT. |
+| Floppy | `AstraDisk.gdshader`; anything past the back of the drive throat (`PLATE_Z`) is discarded, because the cabinet in front of it is a photograph. |
 
 **The camera never moves.** The photograph is only correct from the render camera, so `set_view(rect)` changes just the lens (an off-center frustum), showing `rect`, in photograph pixels, across the window. Everything stays registered at every zoom level. `ComputerMenu.computer_rect()` places the computer in the window; `glass_view()` is the window-shaped rectangle on the glass that a full zoom ends on. The glass is seen at an angle, so the picture straightens from the tube's surface to exact window pixels during the zoom (`projection_blend`, `clean_view`).
 
@@ -21,15 +21,15 @@ The home computer is the Astra: one Cycles render of the cabinet, its light and 
 ## Controls
 
 - **Top knob:** screen brightness, two levels, saved in `user://menu-appearance.cfg`.
-- **Lower left knob:** next deck; the wheel goes both ways. Left/Right keys turn it too.
-- **Lower right knob:** PLAY, and ready-up online. It turns while held, springs back on release, and dragging off cancels. Enter does the same. The red lamp under the meter answers it and online ready changes.
-- Hovering a knob lights it and shows its name.
+- **Lower left knob:** next deck; the wheel goes both ways. Left/Right keys do the same.
+- **Lower right knob:** PLAY, and ready-up online. Dragging off cancels. Enter does the same. The red lamp under the meter answers it and online ready changes.
+- Hovering a knob shows its name.
 - **SETTINGS** is in the header beside Deck Editor.
 - **Light switch** is in the deck editor and affects only the editor. Home is always dark.
 
 ## Screen
 
-`DeckConsole.gd`, `MatchBootLog.gd` and `FormatLog.gd` draw in a 768x768 design space, close to the tube's real shape, with text inside `SAFE_RECT`. Cream (`INK`), amber (`DIM`) and a light `SCRIM` keep the red artwork visible behind them. `StartupScreen.gd` uses the same palette.
+`DeckConsole.gd`, `MatchBootLog.gd` and `FormatLog.gd` draw in a 768x768 design space, close to the tube's real shape, with text inside `SAFE_RECT`. Cream (`INK`), amber (`DIM`) and a light `SCRIM` let the red glow through behind them. `StartupScreen.gd` uses the same palette.
 
 ## Carousel
 
@@ -55,7 +55,7 @@ The full game uses the same game scene and live adapter as before. During the zo
 
 ## Updating the model
 
-The source (`AstraComputerModel/`: Blender file, full GLB and demo) is not part of the repository. A new cabinet render must keep the camera in `CAMERA_POSE`, the 1600x1275 frame and 64 mm lens, or those constants must change with it. `cabinet.png` needs mipmaps on and 3D recompression off in its import settings.
+The source (`AstraComputerModel/`: Blender file, full GLB and demo) is not part of the repository. A new cabinet render must keep the camera in `CAMERA_POSE`, the 16:9 `FRAME`, `UNIT` and the shifted lens center `PRINCIPAL` (all from the handoff's `camera.json`; also in the two Astra shaders), or those constants must change with it. `cabinet.png` needs mipmaps on and 3D recompression off in its import settings.
 
 ## Checks
 

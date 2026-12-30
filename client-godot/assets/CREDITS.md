@@ -2,7 +2,7 @@
 
 ## Astra computer
 
-`astra/cabinet.png` and `astra/controls.glb` are the home computer's cabinet render and live parts, copied unmodified from the project's own Astra model (`Godot/terminal76/` in its handoff).
+`astra/cabinet.png` and `astra/controls.glb` are the home computer's cabinet render and live parts, from the project's own Astra model (`SingleMonitor5K/` in its handoff; the render is re-saved without its unused alpha channel).
 
 ## Mana icons
 

@@ -1,10 +1,12 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled;
-// The main tube. Transparent display pixels show the baked screen art; opaque
+// The main tube. Transparent display pixels show its glow; opaque
 // ones (the table, settings) replace it, and clean_view hands over exact pixels.
-uniform sampler2D cabinet : source_color, filter_linear_mipmap, repeat_disable;
-uniform vec2 frame = vec2(1600.0, 1275.0);
-uniform float unit = 0.0003515625;
+#include "res://scripts/app/AstraTone.gdshaderinc"
+uniform sampler2D cabinet : filter_linear_mipmap, repeat_disable;
+uniform vec2 frame = vec2(2560.0, 1440.0);
+uniform vec2 principal = vec2(1251.84, 737.92);
+uniform float unit = 0.00028698979;
 uniform sampler2D display_texture : source_color, filter_linear;
 uniform sampler2D channel_texture : source_color, filter_linear;
 uniform float brightness = 1.0;
@@ -18,11 +20,15 @@ float signal_noise(vec2 p) {
 }
 
 void fragment() {
-    vec2 photo = frame * 0.5 + vec2(VERTEX.x, -VERTEX.y) / -VERTEX.z / unit;
+    vec2 photo = principal + vec2(VERTEX.x, -VERTEX.y) / -VERTEX.z / unit;
     vec3 baked = texture(cabinet, photo / frame).rgb;
-    // Pale reflections are the only near-neutral light on this glass.
-    float glare = smoothstep(0.10, 0.45, min(baked.r, min(baked.g, baked.b)));
-    vec3 art = baked * mix(0.95, 0.34, glare);
+    // The tube's own glow, in the photographed screen's colors but without its
+    // line artwork: turned down behind the text and full around the rim. The
+    // photograph still supplies the dark gasket.
+    vec2 rim = abs(UV * 2.0 - 1.0);
+    vec3 glow = mix(vec3(0.89, 0.40, 0.36), vec3(0.86, 0.17, 0.46), smoothstep(0.0, 1.0, UV.x * 0.8 + 0.1));
+    vec3 art = glow * mix(vec3(0.46, 0.34, 0.40), vec3(1.0), smoothstep(0.80, 1.0, length(pow(rim, vec2(4.0)))));
+    art *= smoothstep(0.12, 0.60, baked.r);
     vec2 uv = mix(UV, SCREEN_UV, projection_blend);
 
     // Viewport textures have no mipmaps: average this screen pixel's footprint.
@@ -70,5 +76,5 @@ void fragment() {
     float lines = 1.0 - 0.06 * (0.5 - 0.5 * cos(UV.y * 1507.96)) * glass;
     vec2 q = abs(UV * 2.0 - 1.0);
     float vignette = 1.0 - 0.22 * shown.a * glass * smoothstep(0.80, 1.0, max(q.x, q.y));
-    ALBEDO = color * lines * vignette + baked * glare * 0.14 * shown.a * glass;
+    ALBEDO = exact(color * lines * vignette);
 }

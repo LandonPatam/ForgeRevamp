@@ -54,7 +54,7 @@ func _ready() -> void:
 	details.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	details.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	details.add_theme_font_size_override("font_size", 16)
-	details.add_theme_color_override("font_color", Color("38525b"))
+	details.add_theme_color_override("font_color", Color("9fb8b6"))
 	details.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(details)
 	end_button = Button.new()

@@ -1,7 +1,7 @@
 extends Control
 ## CRT dashboard for the selected disk, with a typed deck search bar along the
 ## bottom. Layout stays inside the tube's rounded safe area.
-## Cream and amber over the tube's own red artwork, which shows through SCRIM.
+## Cream and amber over the tube's own red glow, which shows through SCRIM.
 const INK := Color("fff0cf")
 const DIM := Color("ffc978")
 const EDGE := Color("c9803f")

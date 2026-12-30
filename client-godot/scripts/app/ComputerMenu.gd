@@ -24,7 +24,7 @@ const LIGHTING_SECONDS := 0.35
 const DECK_FILTERS := [["all", "ALL"], ["custom", "CUSTOM"], ["precon", "PRECONS"]]
 const Console = preload("res://scripts/app/DeckConsole.gd")
 ## The photographed room under the computer; the page behind it matches at home.
-const ROOM := Color("1d0e13")
+const ROOM := Color("030102")
 var images: Node
 var world: Node3D
 var world_view: SubViewport

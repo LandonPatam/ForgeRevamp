@@ -1,20 +1,22 @@
 extends Node3D
 signal disk_entering
 ## The baked Astra computer. The cabinet, its light and its shadows are one
-## rendered photograph (assets/astra/cabinet.png); the glass, three knobs, the
-## floppy drive plate and the travelling floppy are live geometry in the
-## model's own coordinates. The camera therefore never moves or turns: zooming
+## rendered photograph (assets/astra/cabinet.png); the glass, three knobs and the
+## travelling floppy are live geometry in the model's own coordinates. The camera therefore never moves or turns: zooming
 ## only pans and scales its lens (`view`, in photograph pixels), which keeps
 ## every live part registered with the photograph.
 const CABINET := preload("res://assets/astra/cabinet.png")
 const MODEL := preload("res://assets/astra/controls.glb")
-const FRAME := Vector2(1600, 1275)
-const UNIT := 0.5625 / 1600.0 # tangent per photograph pixel: 64 mm lens, 36 mm film
+## Photograph coordinates: half the pixels of the 5120x2880 file.
+const FRAME := Vector2(2560, 1440)
+## The render's lens is shifted: its axis meets the photograph here.
+const PRINCIPAL := Vector2(1251.84, 737.92)
+const UNIT := 0.00028698979 # tangent per photograph pixel
 const CAMERA_POSE := Transform3D(
-	Vector3(0.903914, 0, 0.427715), Vector3(-0.053826, 0.99205, 0.113753),
-	Vector3(-0.424315, -0.125845, 0.896727), Vector3(-6.48, -0.06, 12.55))
-## The cabinet's silhouette, down to the lower edge of its front panel.
-const DEVICE := Rect2(158, 84, 1234, 878)
+	Vector3(0.969441, 0, 0.245325), Vector3(-0.013456, 0.998495, 0.053174),
+	Vector3(-0.244956, -0.05485, 0.967981), Vector3(-4.06, 0.56, 14.6))
+## The computer's silhouette, down to the lower edge of its front panel.
+const DEVICE := Rect2(634, 62, 1318, 988)
 ## Knobs, in the model's order.
 enum {BRIGHT_DIAL, DECK_DIAL, PLAY_DIAL}
 const DIAL_NAMES := ["PowerDial", "SelectDial", "ActionDial"]
@@ -26,21 +28,19 @@ const DECK_STEP := 0.77
 const PLAY_TURN := -0.85
 const PLAY_TURN_SECONDS := 0.12
 const DIMMED := 0.56
-## Floppy drive on the lower front; Z is the feed direction.
-const PLATE_Z := 0.15
-const DRIVE_CENTER := Vector3(0.83, 0.33, PLATE_Z)
-const SLOT_WIDTH := 0.76
-const DISK_SIZE := 0.70
+## The photographed floppy drive; Z is the feed direction and PLATE_Z the back
+## of its throat, past which the disk is out of sight.
+const PLATE_Z := 0.18
+const DRIVE_CENTER := Vector3(0.49, 0.364, PLATE_Z)
+const SLOT_WIDTH := 1.327
+const DISK_SIZE := 1.27
 const DRIVE_ROTATION := Quaternion(-0.5, -0.5, -0.5, 0.5)
-const LAMP_IDLE := Color("18f0a0")
-const LAMP_FORMAT := Color("ff8a1c")
 var camera: Camera3D
 var view := Rect2(Vector2.ZERO, FRAME)
 var home_view := Rect2(Vector2.ZERO, FRAME)
 var screen: MeshInstance3D
 var screen_material: ShaderMaterial
 var cabinet_material: ShaderMaterial
-var drive_material: ShaderMaterial
 var disk: Node3D
 var disk_face: MeshInstance3D
 var disk_body: MeshInstance3D
@@ -51,7 +51,6 @@ var drive_log_active := false
 var drive_format_active := false
 var drive_activity := 0.0
 var drive_pulses := 0
-var drive_open := false
 var launch_generation := 0
 var dials: Array[MeshInstance3D] = []
 var dial_turns: Array[Tween] = [null, null, null]
@@ -69,7 +68,7 @@ func _ready() -> void:
 	var environment := WorldEnvironment.new()
 	var settings := Environment.new()
 	settings.background_mode = Environment.BG_COLOR
-	settings.background_color = Color("16080d")
+	settings.background_color = Color("030102")
 	environment.environment = settings
 	add_child(environment)
 	camera = Camera3D.new()
@@ -78,7 +77,6 @@ func _ready() -> void:
 	camera.make_current()
 	_build_cabinet()
 	_build_controls()
-	_build_drive()
 	disk = Node3D.new()
 	add_child(disk)
 	disk_body = MeshInstance3D.new()
@@ -123,22 +121,13 @@ func _build_controls() -> void:
 	for dial_name in DIAL_NAMES:
 		var dial := rig.get_node(dial_name) as MeshInstance3D
 		dials.append(dial)
+		# The photograph shows its own knobs until their controls are decided; the
+		# live ones still carry the turns and hit areas.
+		dial.hide()
 		for index in dial.mesh.get_surface_count():
 			var material := _shader("AstraDial.gdshader")
 			material.set_shader_parameter("tint", DIAL_FINISHES.get(dial.mesh.surface_get_material(index).resource_name, Color("392d34")))
 			dial.set_surface_override_material(index, material)
-
-func _build_drive() -> void:
-	drive_material = _shader("AstraDrive.gdshader")
-	drive_material.set_shader_parameter("cabinet", CABINET)
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1.08, 0.33)
-	var plate := MeshInstance3D.new()
-	plate.name = "DrivePlate"
-	plate.mesh = quad
-	plate.position = Vector3(0.90, 0.33, PLATE_Z)
-	plate.material_override = drive_material
-	add_child(plate)
 
 # --- Lens -------------------------------------------------------------------
 
@@ -146,7 +135,7 @@ func _build_drive() -> void:
 func set_view(rect: Rect2) -> void:
 	view = rect
 	var near := 0.05
-	var center := rect.get_center() - FRAME * 0.5
+	var center := rect.get_center() - PRINCIPAL
 	camera.set_frustum(rect.size.y * UNIT * near, Vector2(center.x, -center.y) * UNIT * near, near, 200.0)
 
 ## The resting composition for the current window. A move in progress keeps its
@@ -162,9 +151,9 @@ func at_home() -> bool:
 ## A window-shaped piece of the photograph lying entirely on the glass.
 func glass_view(viewport_size: Vector2) -> Rect2:
 	var aspect := viewport_size.x / viewport_size.y
-	var width := minf(430.0, 430.0 * aspect)
+	var width := minf(510.0, 510.0 * aspect)
 	var extent := Vector2(width, width / aspect)
-	return Rect2(Vector2(792, 505) - extent * 0.5, extent)
+	return Rect2(Vector2(1195, 513) - extent * 0.5, extent)
 
 func _move_view(tween: Tween, target: Callable, duration: float) -> void:
 	var from := view
@@ -174,7 +163,7 @@ func _move_view(tween: Tween, target: Callable, duration: float) -> void:
 
 func photo_point(world_point: Vector3) -> Vector2:
 	var local := CAMERA_POSE.affine_inverse() * world_point
-	return FRAME * 0.5 + Vector2(local.x, -local.y) / (-local.z * UNIT)
+	return PRINCIPAL + Vector2(local.x, -local.y) / (-local.z * UNIT)
 
 func window_point(world_point: Vector3) -> Vector2:
 	return (photo_point(world_point) - view.position) * _viewport_size() / view.size
@@ -184,7 +173,7 @@ func _viewport_size() -> Vector2:
 
 ## World position of a window point at this distance in front of the camera.
 func _window_position(point: Vector2, depth: float) -> Vector3:
-	var photo := view.position + point * view.size / _viewport_size() - FRAME * 0.5
+	var photo := view.position + point * view.size / _viewport_size() - PRINCIPAL
 	return CAMERA_POSE * Vector3(photo.x * UNIT * depth, -photo.y * UNIT * depth, -depth)
 
 ## The curved glass, fitted to the model's MenuSurface UVs.
@@ -332,7 +321,7 @@ func insert_deck(texture: Texture2D, cover: Rect2, tilt: float = 0.0, color: Col
 	animation = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	animation.set_parallel(true)
 	# Finish the lift and turn clear of the cabinet, then feed straight in.
-	animation.tween_property(disk, "position", DRIVE_CENTER + Vector3(0, 0, 0.95), 0.70)
+	animation.tween_property(disk, "position", DRIVE_CENTER + Vector3(0, 0, DISK_SIZE * 0.5 + 0.60), 0.70)
 	animation.tween_property(disk, "quaternion", DRIVE_ROTATION, 0.70)
 	animation.chain().tween_property(disk, "position", DRIVE_CENTER + Vector3(0, 0, DISK_SIZE * 0.5 + 0.03), 0.30).set_trans(Tween.TRANS_SINE)
 	animation.chain().tween_callback(func(): disk_entering.emit())
@@ -341,7 +330,6 @@ func insert_deck(texture: Texture2D, cover: Rect2, tilt: float = 0.0, color: Col
 	while running.is_running(): await get_tree().process_frame
 	if generation != launch_generation: return false
 	disk.hide()
-	_sync_drive_door()
 	return true
 
 func eject_deck(cover: Rect2, tilt: float, disconnect_texture: Texture2D = null) -> void:
@@ -361,29 +349,21 @@ func eject_deck(cover: Rect2, tilt: float, disconnect_texture: Texture2D = null)
 	animation.tween_property(disk, "quaternion", landing.basis.get_rotation_quaternion(), 0.95)
 	await animation.finished
 	disk.hide()
-	_sync_drive_door()
 	working = false
-
-func _sync_drive_door() -> void:
-	# The flap opens just before an edge reaches it and closes once the disk is
-	# fully past, for PLAY, resume and both ejections alike.
-	var reach := DISK_SIZE * 0.5
-	drive_open = disk != null and disk.visible and disk.position.distance_to(Vector3(DRIVE_CENTER.x, DRIVE_CENTER.y, disk.position.z)) < 0.05 and (disk.quaternion * Vector3.BACK).dot(Vector3.UP) > 0.9 and disk.position.z - reach < PLATE_Z + 0.08 and disk.position.z + reach > PLATE_Z
-	drive_material.set_shader_parameter("open", 1.0 if drive_open else 0.0)
 
 func pulse_drive() -> void:
 	drive_activity = 0.20
 	drive_pulses += 1
 
 func _process(delta: float) -> void:
-	_sync_drive_door()
 	if disk.visible:
 		var near := 1.0 - smoothstep(0.6, 5.0, disk.position.distance_to(DRIVE_CENTER))
 		for part in [disk_face, disk_body]: part.material_override.set_shader_parameter("approach", near)
 	drive_activity = maxf(0, drive_activity - delta)
 	var lit := drive_activity > 0 and sin(drive_activity * 140) > -0.25 if drive_log_active else working and sin(Time.get_ticks_msec() * 0.014) > 0
-	drive_material.set_shader_parameter("lamp_color", LAMP_FORMAT if drive_format_active else LAMP_IDLE)
-	drive_material.set_shader_parameter("lamp", 1.0 if lit else 0.0)
+	# The lamp is photographed lit: activity flickers it, FORMAT turns it amber.
+	cabinet_material.set_shader_parameter("drive_format", 1.0 if drive_format_active else 0.0)
+	cabinet_material.set_shader_parameter("drive_lamp", 1.0 if lit or not (working or drive_log_active) else 0.12)
 
 # --- Screen and transitions ---------------------------------------------------
 
@@ -446,7 +426,6 @@ func reset_view() -> void:
 	drive_format_active = false
 	drive_activity = 0.0
 	disk.hide()
-	_sync_drive_door()
 	set_view(home_view)
 	_screen("clean_view", 0.0)
 	_screen("projection_blend", 0.0)

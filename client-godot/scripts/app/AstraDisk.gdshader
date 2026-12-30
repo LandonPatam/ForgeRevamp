@@ -8,7 +8,7 @@ uniform bool has_texture = false;
 uniform bool is_body = false;
 uniform vec4 face_color : source_color = vec4(1.0);
 uniform float approach = 0.0;
-uniform float plate_z = 0.15;
+uniform float plate_z = 0.18;
 varying float world_z;
 
 void vertex() { world_z = (MODEL_MATRIX * vec4(VERTEX, 1.0)).z; }
