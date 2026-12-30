@@ -1,14 +1,13 @@
 extends Control
 ## CRT dashboard for the selected disk, with a typed deck search bar along the
 ## bottom. Layout stays inside the tube's rounded safe area.
-## Cream and amber over the tube's own red glow, which shows through SCRIM.
-const INK := Color("fff0cf")
-const DIM := Color("ffc978")
-const EDGE := Color("c9803f")
-const ALERT := Color("ffb0c0")
-const PANEL := Color("3a0f1b")
-const DARK := Color("1c070c")
-const SCRIM := Color("1c070c40")
+## Dark plum over the tube's own sunset glow (AstraGlass), with the glow's gold for
+## highlights. ALERT is gold on a plum plate, since no warning color reads on pink.
+const INK := Color("2b0717")
+const DIM := Color("4d0a28")
+const EDGE := Color("741739")
+const PANEL := Color("ffe08a")
+const ALERT := Color("ffe9a6")
 const DESIGN_SIZE := Vector2(768, 768)
 const SAFE_RECT := Rect2(64, 60, 640, 640)
 const TYPES := ["CREATURES", "INSTANTS", "SORCERIES", "ARTIFACTS", "ENCHANTMENTS", "PLANESWALKERS", "BATTLES", "LANDS"]
@@ -127,6 +126,7 @@ func _text(text: String, position: Vector2, font_size: int, color: Color = INK, 
 	var visible := _fit(text, font, font_size, width)
 	var extent := font.get_string_size(visible, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
 	text_bounds.append(Rect2(position - Vector2(0, font.get_ascent(font_size)), Vector2(extent.x, font.get_height(font_size))))
+	if color == ALERT and not visible.is_empty(): draw_rect(text_bounds[-1].grow_individual(6, 0, 6, 0), INK)
 	draw_string(font, position, visible, HORIZONTAL_ALIGNMENT_LEFT, width, font_size, color)
 
 func _right_text(text: String, right: float, baseline: float, font_size: int, color: Color = INK) -> void:
@@ -146,7 +146,6 @@ func _commander_lines(width: float) -> Array[String]:
 func _draw() -> void:
 	text_bounds.clear()
 	draw_set_transform(Vector2.ZERO, 0, size / DESIGN_SIZE)
-	draw_rect(Rect2(Vector2.ZERO, DESIGN_SIZE), SCRIM)
 	if paused:
 		_draw_search()
 		draw_set_transform(Vector2.ZERO)
@@ -224,7 +223,7 @@ func _draw_ready() -> void:
 	_text("> SELECTING ANOTHER DISK CANCELS READY", Vector2(64, 617), 22, DIM, 640)
 
 func _draw_search() -> void:
-	draw_rect(SEARCH_RECT, Color(PANEL, 0.75))
+	draw_rect(SEARCH_RECT, Color(PANEL, 0.55 if search_focused else 0.28))
 	draw_rect(SEARCH_RECT, INK if search_focused else EDGE, false, 2)
 	var baseline := SEARCH_RECT.position.y + 35
 	_text("FIND>", Vector2(80, baseline), 28, DIM, 90)

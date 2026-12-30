@@ -145,6 +145,7 @@ func _text(text: String, position: Vector2, font_size: int, width: float, color:
 	if visible != text: visible = visible.left(maxi(0, visible.length() - 3)) + "..."
 	var extent := font.get_string_size(visible, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
 	text_bounds.append(Rect2(position - Vector2(0, font.get_ascent(font_size)), Vector2(extent.x, font.get_height(font_size))))
+	if color == Console.ALERT and not visible.is_empty(): draw_rect(text_bounds[-1].grow_individual(6, 0, 6, 0), Console.INK)
 	draw_string(font, position, visible, HORIZONTAL_ALIGNMENT_LEFT, width, font_size, color)
 
 func _name_lines() -> Array[String]:
@@ -177,7 +178,6 @@ func _draw_row(index: int, baseline: float) -> void:
 func _draw() -> void:
 	text_bounds.clear()
 	draw_set_transform(Vector2.ZERO, 0, size / Console.DESIGN_SIZE)
-	draw_rect(Rect2(Vector2.ZERO, Console.DESIGN_SIZE), Console.SCRIM)
 	_draw_header()
 	for index in range(mini(done_count + 1, rows.size())):
 		_draw_row(index, BASELINES[index])

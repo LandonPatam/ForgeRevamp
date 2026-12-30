@@ -35,7 +35,6 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	text_bounds.clear()
 	draw_set_transform(Vector2.ZERO, 0, size / DESIGN_SIZE)
-	draw_rect(Rect2(Vector2.ZERO, DESIGN_SIZE), Console.SCRIM)
 	_draw_header()
 	for index in range(mini(done_count + 1, rows.size())):
 		_draw_row(index, 180 + index * 80)

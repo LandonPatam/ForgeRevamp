@@ -22,15 +22,15 @@ func _ready() -> void:
 	add_child(disk)
 	disk.shell_color = SHELL
 	disk.face_material.set_shader_parameter("shell_color", SHELL)
-	resume_button = _key(RESUME_RECT, 42, DARK, DIM, INK)
+	resume_button = _key(RESUME_RECT, 42, PANEL, Color("fff3c4"))
 	resume_button.pressed.connect(func(): resume_requested.emit())
-	end_button = _key(END_RECT, 26, DIM, Color(PANEL, 0.75), Color(EDGE, 0.55))
+	end_button = _key(END_RECT, 26, Color(PANEL, 0.12), Color(PANEL, 0.6))
 	end_button.pressed.connect(func(): end_requested.emit())
 	resized.connect(_fit_keys)
 	update_info(info)
 	_fit_keys()
 
-func _key(rect: Rect2, font_size: int, ink: Color, fill: Color, hot: Color) -> Button:
+func _key(rect: Rect2, font_size: int, fill: Color, hot: Color) -> Button:
 	var button := Button.new()
 	button.set_meta("design", rect)
 	button.focus_mode = Control.FOCUS_NONE
@@ -38,10 +38,10 @@ func _key(rect: Rect2, font_size: int, ink: Color, fill: Color, hot: Color) -> B
 	for state in ["normal", "hover", "pressed", "disabled"]:
 		var box := StyleBoxFlat.new()
 		box.bg_color = hot if state == "hover" else fill.darkened(0.2) if state == "pressed" else fill
-		box.border_color = EDGE
+		box.border_color = INK
 		box.set_border_width_all(2)
 		button.add_theme_stylebox_override(state, box)
-		button.add_theme_color_override("font_color" if state == "normal" else "font_%s_color" % state, INK if state == "hover" and hot != INK else ink)
+		button.add_theme_color_override("font_color" if state == "normal" else "font_%s_color" % state, INK)
 	add_child(button)
 	return button
 

@@ -13,7 +13,7 @@ Git Bash / Anaconda Bash:
 bash ./client-godot/tools/run.sh
 ```
 
-The main menu presents a cream-and-amber Commander terminal on the Astra computer, with Deck Editor/Settings/Quit in its header and saved decks in a floating floppy carousel below. Clicking or swiping a deck smoothly raises and enlarges it beneath the computer. The PLAY knob (lower right of the knob panel) turns and starts the disk-insertion/monitor-zoom transition. See [computer menu](computer-menu.md) for controls, implementation and the current visual scope. Initial startup uses a cream-and-amber ForgeCheck diagnostic terminal with bordered configuration panels, real service status and a segmented bottom loading bar; completed system checks pull back seamlessly to reveal that same live terminal on the PC monitor, then tunes into the deck console. The editor/game retain their existing styling.
+The main menu presents a sunset-colored Commander terminal on the Astra computer, with Deck Editor/Settings/Quit in its header and saved decks in a floating floppy carousel below. Clicking or swiping a deck smoothly raises and enlarges it beneath the computer. The PLAY knob (lower right of the knob panel) turns and starts the disk-insertion/monitor-zoom transition. See [computer menu](computer-menu.md) for controls, implementation and the current visual scope. Initial startup uses a cream-and-amber ForgeCheck diagnostic terminal with bordered configuration panels, real service status and a segmented bottom loading bar; completed system checks pull back seamlessly to reveal that same live terminal on the PC monitor, then tunes into the deck console. The editor/game retain their existing styling.
 
 ## Match settings terminal
 

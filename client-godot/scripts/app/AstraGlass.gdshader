@@ -22,12 +22,14 @@ float signal_noise(vec2 p) {
 void fragment() {
     vec2 photo = principal + vec2(VERTEX.x, -VERTEX.y) / -VERTEX.z / unit;
     vec3 baked = texture(cabinet, photo / frame).rgb;
-    // The tube's own glow, in the photographed screen's colors but without its
-    // line artwork: turned down behind the text and full around the rim. The
+    // The tube's own glow: the photographed screen's sunset (salmon, hot coral,
+    // magenta, gold blooming at its heart) without its line artwork. The
     // photograph still supplies the dark gasket.
-    vec2 rim = abs(UV * 2.0 - 1.0);
-    vec3 glow = mix(vec3(0.89, 0.40, 0.36), vec3(0.86, 0.17, 0.46), smoothstep(0.0, 1.0, UV.x * 0.8 + 0.1));
-    vec3 art = glow * mix(vec3(0.46, 0.34, 0.40), vec3(1.0), smoothstep(0.80, 1.0, length(pow(rim, vec2(4.0)))));
+    vec3 art = mix(vec3(0.86, 0.39, 0.36), vec3(1.0, 0.32, 0.42), smoothstep(0.0, 0.46, UV.x));
+    art = mix(art, vec3(0.88, 0.14, 0.43), smoothstep(0.44, 0.96, UV.x));
+    art *= 1.0 - 0.16 * smoothstep(0.35, 0.80, length(UV - 0.5));
+    vec2 sun = mat2(vec2(0.97, -0.24), vec2(0.24, 0.97)) * (UV - vec2(0.47, 0.53));
+    art = mix(art, vec3(1.0, 0.82, 0.45), 0.80 * exp(-dot(sun * vec2(3.0, 6.6), sun * vec2(3.0, 6.6))));
     art *= smoothstep(0.12, 0.60, baked.r);
     vec2 uv = mix(UV, SCREEN_UV, projection_blend);
 

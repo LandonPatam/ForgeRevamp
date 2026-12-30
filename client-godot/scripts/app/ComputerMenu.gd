@@ -202,7 +202,7 @@ func _ready() -> void:
 	knob_tag.z_index = 46
 	knob_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	knob_tag.add_theme_stylebox_override("normal", P.box(Color("1c070c"), Color("c9803f"), 3, 6))
-	knob_tag.add_theme_color_override("font_color", Console.INK)
+	knob_tag.add_theme_color_override("font_color", Color("fff0cf"))
 	knob_tag.hide()
 	add_child(knob_tag)
 	header = Control.new()
@@ -420,7 +420,7 @@ func _screen_theme(font: Font) -> Theme:
 	result.default_font = terminal_font
 	result.default_font_size = 32
 	result.set_color("font_color", "Label", Console.INK)
-	result.set_color("font_shadow_color", "Label", Color(0.45, 0.12, 0.06, 0.35))
+	result.set_color("font_shadow_color", "Label", Color.TRANSPARENT)
 	result.set_constant("shadow_offset_x", "Label", 1)
 	result.set_constant("shadow_offset_y", "Label", 1)
 	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
